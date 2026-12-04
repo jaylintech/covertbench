@@ -1,0 +1,88 @@
+# covertbench (Sprint 1)
+
+A zero-ops, offline benchmarking suite for covert network channels and passive encrypted-traffic detection. All components communicate exclusively via `.pcap` files and frozen `v1.0` JSON schemas (`internal/schema`).
+
+## Components
+
+- **`cmd/ch-tls`**: Naive TLS 1.3 covert channel (`crypto/tls`, auto-generated in-memory ECDSA P-256 certificate) supporting `exfil` and `beacon` modes.
+- **`cmd/probe`**: Offline Zeek NDJSON (`conn.log` + `ssl.log`) extractor outputting normalized `FlowFeatures` JSON (`schema_version: "1.0"`).
+- **`cmd/bench`**: Compares covert vs. benign `FlowFeatures` JSON datasets across JA4 uniqueness/collision, flow duration separation, and byte-asymmetry separation.
+- **`Dockerfile.zeek`**: Ephemeral `zeek/zeek:lts` + `zeek/foxio/ja4-zeek-scripts` + `tcpdump` image.
+
+## CLI Reference
+
+### `ch-tls`
+- `-role`: `server` or `client` (required)
+- `-addr`: listen or target `host:port` (default `10.99.0.2:443`)
+- `-mode`: `exfil` or `beacon` (default `exfil`)
+- `-bytes`: total payload bytes for `exfil` mode (default `5242880`)
+- `-chunk`: frame size for `exfil` mode (default `16384`)
+- `-interval`: sleep interval between beacons (default `2s`)
+- `-count`: number of beacons (default `30`)
+- `-beacon-bytes`: payload bytes per beacon frame (default `64`)
+- `-sni`: TLS SNI sent by client (default `covertbench.local`)
+- `-manifest`: optional output path for `RunManifest` JSON
+- `-notes`: optional notes stored in `RunManifest`
+- `-once`: server exits after handling one client session (default `false`)
+
+### `probe`
+- `-logs`: directory containing Zeek NDJSON `conn.log` (and optional `ssl.log`) (required)
+- `-out`: output JSON path (writes to stdout if omitted)
+
+### `bench`
+- `-covert`: path to covert `FlowFeatures` JSON file (required)
+- `-benign`: path to benign `FlowFeatures` JSON file (required)
+- `-json`: emit `BenchReport` JSON instead of Markdown summary
+
+## Quickstart: Windows (PowerShell + Docker Desktop)
+
+```powershell
+# 1. Verify tests & build binaries
+.\scripts\lab.ps1 test
+.\scripts\lab.ps1 build
+
+# 2. Build the disposable Zeek + JA4 image (one-time)
+.\scripts\lab.ps1 zeek-build
+
+# 3. Run an air-gapped Docker capture (exfil mode, 1 MiB)
+.\scripts\lab.ps1 capture-docker -Mode exfil -Run smoke-exfil -Bytes 1048576
+
+# 4. Run offline Zeek + JA4 on the capture
+.\scripts\lab.ps1 zeek-run -Pcap captures\smoke-exfil\traffic.pcap -OutDir captures\smoke-exfil\logs
+
+# 5. Extract features and benchmark against synthetic benign fixture (or your own Firefox pcap logs)
+.\bin\probe.exe -logs captures\smoke-exfil\logs -out captures\smoke-exfil\features.json
+.\bin\probe.exe -logs testdata\benign -out captures\smoke-exfil\benign.json
+.\bin\bench.exe -covert captures\smoke-exfil\features.json -benign captures\smoke-exfil\benign.json
+```
+
+## Quickstart: Linux (`Makefile` + `ip netns` or Docker)
+
+```bash
+# Build, test, and build the Zeek image
+make test
+make build
+make zeek-build
+
+# Option A: Isolated Linux network namespace capture
+make netns-up
+mkdir -p captures/smoke-exfil/logs
+sudo ip netns exec ns-server tcpdump -i veth-s -s 0 -U -w captures/smoke-exfil/traffic.pcap 'tcp port 443' &
+TCPDUMP_PID=$!
+sudo ip netns exec ns-server ./bin/ch-tls -role server -addr 10.99.0.2:443 -mode exfil -once &
+sleep 1
+sudo ip netns exec ns-client ./bin/ch-tls -role client -addr 10.99.0.2:443 -mode exfil -bytes 1048576 -manifest captures/smoke-exfil/manifest.json
+sleep 1
+sudo kill -INT $TCPDUMP_PID
+wait $TCPDUMP_PID || true
+make netns-down
+
+# Option B: Cross-platform air-gapped Docker capture
+make capture-docker MODE=exfil RUN=smoke-exfil BYTES=1048576
+
+# Run offline Zeek + probe + bench
+make zeek-run PCAP=captures/smoke-exfil/traffic.pcap OUTDIR=captures/smoke-exfil/logs
+./bin/probe -logs captures/smoke-exfil/logs -out captures/smoke-exfil/features.json
+./bin/probe -logs testdata/benign -out captures/smoke-exfil/benign.json
+./bin/bench -covert captures/smoke-exfil/features.json -benign captures/smoke-exfil/benign.json
+```

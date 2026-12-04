@@ -1,0 +1,75 @@
+SHELL := /bin/bash
+.PHONY: build test zeek-build netns-up netns-down zeek-run capture-docker
+
+ZEEK_IMAGE := covertbench-zeek
+PCAP ?= captures/run01.pcap
+OUTDIR ?= captures/run01/logs
+MODE ?= exfil
+RUN ?= docker-run01
+BYTES ?= 5242880
+COUNT ?= 30
+INTERVAL ?= 2s
+
+build:
+	mkdir -p bin
+	go build -o bin/ch-tls ./cmd/ch-tls
+	go build -o bin/probe ./cmd/probe
+	go build -o bin/bench ./cmd/bench
+
+test:
+	go vet ./...
+	go test -race ./...
+
+zeek-build:
+	docker build -f Dockerfile.zeek -t $(ZEEK_IMAGE) .
+
+netns-up:
+	sudo ip netns add ns-client
+	sudo ip netns add ns-server
+	sudo ip link add veth-c type veth peer name veth-s
+	sudo ip link set veth-c netns ns-client
+	sudo ip link set veth-s netns ns-server
+	sudo ip netns exec ns-client ip link set lo up
+	sudo ip netns exec ns-server ip link set lo up
+	sudo ip netns exec ns-client ip addr add 10.99.0.1/24 dev veth-c
+	sudo ip netns exec ns-client ip link set veth-c up
+	sudo ip netns exec ns-server ip addr add 10.99.0.2/24 dev veth-s
+	sudo ip netns exec ns-server ip link set veth-s up
+
+netns-down:
+	-sudo ip netns del ns-client
+	-sudo ip netns del ns-server
+
+zeek-run:
+	mkdir -p $(OUTDIR)
+	docker run --rm -v "$(CURDIR):/work" -w /work $(ZEEK_IMAGE) \
+		zeek -C -r "/work/$(PCAP)" \
+		LogAscii::use_json=T \
+		"Log::default_logdir=/work/$(OUTDIR)" \
+		packages
+
+capture-docker:
+	mkdir -p "bin" "captures/$(RUN)"
+	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o bin/ch-tls-linux ./cmd/ch-tls
+	@set -euo pipefail; \
+	NET="covertbench-lab"; \
+	SRV="covertbench-srv-$(RUN)"; \
+	CAP="covertbench-cap-$(RUN)"; \
+	cleanup() { \
+		docker rm -f "$$CAP" "$$SRV" >/dev/null 2>&1 || true; \
+		docker network rm "$$NET" >/dev/null 2>&1 || true; \
+	}; \
+	trap cleanup EXIT; \
+	docker network create --driver bridge --internal "$$NET" >/dev/null; \
+	docker run -d --name "$$SRV" --network "$$NET" --network-alias covert-srv \
+		-v "$(CURDIR)/bin:/bin-host:ro" $(ZEEK_IMAGE) \
+		/bin-host/ch-tls-linux -role server -addr 0.0.0.0:443 -mode $(MODE) -once >/dev/null; \
+	docker run -d --name "$$CAP" --network "container:$$SRV" --cap-add NET_RAW --cap-add NET_ADMIN \
+		-v "$(CURDIR)/captures/$(RUN):/cap" $(ZEEK_IMAGE) \
+		tcpdump -i eth0 -s 0 -U -w /cap/traffic.pcap "tcp port 443" >/dev/null; \
+	sleep 1; \
+	docker run --rm --network "$$NET" \
+		-v "$(CURDIR)/bin:/bin-host:ro" -v "$(CURDIR)/captures/$(RUN):/cap" $(ZEEK_IMAGE) \
+		/bin-host/ch-tls-linux -role client -addr covert-srv:443 -mode $(MODE) -bytes $(BYTES) -count $(COUNT) -interval $(INTERVAL) -manifest /cap/manifest.json; \
+	sleep 1; \
+	docker stop -s INT "$$CAP" >/dev/null
