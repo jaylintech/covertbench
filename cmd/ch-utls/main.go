@@ -32,6 +32,7 @@ import (
 
 	"covertbench/internal/channel"
 	"covertbench/internal/schema"
+	"covertbench/internal/shape"
 )
 
 const (
@@ -42,19 +43,24 @@ const (
 
 // Config holds CLI configuration for ch-utls server or client execution.
 type Config struct {
-	Role        string
-	Addr        string
-	Mode        string
-	Profile     string
-	Bytes       int64
-	Chunk       int
-	Interval    time.Duration
-	Count       int
-	BeaconBytes int
-	SNI         string
-	Manifest    string
-	Notes       string
-	Once        bool
+	Role             string
+	Addr             string
+	Mode             string
+	Profile          string
+	Shaper           string
+	ProfilePcap      string
+	ProfileLogs      string
+	ProfileJA4Prefix string
+	MaxIPD           time.Duration
+	Bytes            int64
+	Chunk            int
+	Interval         time.Duration
+	Count            int
+	BeaconBytes      int
+	SNI              string
+	Manifest         string
+	Notes            string
+	Once             bool
 }
 
 type singleWriteTransport struct {
@@ -278,6 +284,15 @@ func handleServerConn(ctx context.Context, conn *tls.Conn, cfg Config) {
 		return
 	}
 
+	if cfg.Shaper == "empirical" {
+		shaped, err := shape.NewShapedTransport(tr, shape.DefaultServerProfile(), shape.Options{MaxIPD: 0})
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "server shaper error: %v\n", err)
+			return
+		}
+		tr = shaped
+	}
+
 	switch cfg.Mode {
 	case "exfil":
 		if err := handleServerExfil(ctx, tr); err != nil && ctx.Err() == nil {
@@ -340,6 +355,23 @@ func RunClient(ctx context.Context, cfg Config) (schema.RunManifest, error) {
 		return schema.RunManifest{}, fmt.Errorf("invalid beacon parameters: count=%d beacon-bytes=%d", cfg.Count, cfg.BeaconBytes)
 	}
 
+	shaperMode := cfg.Shaper
+	if shaperMode == "" {
+		shaperMode = "none"
+	}
+	var shapeProfile shape.Profile
+	switch shaperMode {
+	case "none":
+	case "empirical":
+		var err error
+		shapeProfile, err = shape.LoadProfile(cfg.ProfilePcap, cfg.ProfileLogs, cfg.ProfileJA4Prefix)
+		if err != nil {
+			return schema.RunManifest{}, fmt.Errorf("load empirical profile: %w", err)
+		}
+	default:
+		return schema.RunManifest{}, fmt.Errorf("invalid -shaper %q: expected none or empirical", shaperMode)
+	}
+
 	profile := cfg.Profile
 	if profile == "" {
 		profile = "firefox"
@@ -370,6 +402,14 @@ func RunClient(ctx context.Context, cfg Config) (schema.RunManifest, error) {
 	}
 
 	tr := channel.Transport(&singleWriteTransport{conn: uconn})
+	if shaperMode == "empirical" {
+		shaped, err := shape.NewShapedTransport(tr, shapeProfile, shape.Options{MaxIPD: cfg.MaxIPD})
+		if err != nil {
+			_ = tr.Close()
+			return schema.RunManifest{}, fmt.Errorf("init shaped transport: %w", err)
+		}
+		tr = shaped
+	}
 	defer func() { _ = tr.Close() }()
 
 	start := time.Now()
@@ -400,7 +440,7 @@ func RunClient(ctx context.Context, cfg Config) (schema.RunManifest, error) {
 		RunID:         runID,
 		TimestampUTC:  time.Now().UTC().Format(time.RFC3339),
 		Channel:       "ch-utls-" + profile,
-		Shaper:        "none",
+		Shaper:        shaperMode,
 		TrafficMode:   cfg.Mode,
 		PayloadBytes:  totalBytes,
 		DurationSec:   durationSec,
@@ -526,6 +566,11 @@ func parseFlags(args []string) (Config, error) {
 	fs.StringVar(&cfg.Addr, "addr", "10.99.0.2:443", "listen or target host:port")
 	fs.StringVar(&cfg.Mode, "mode", "exfil", "traffic mode: exfil or beacon")
 	fs.StringVar(&cfg.Profile, "profile", "firefox", "uTLS ClientHello profile: firefox, chrome, or randomized")
+	fs.StringVar(&cfg.Shaper, "shaper", "none", "traffic shaper: none or empirical")
+	fs.StringVar(&cfg.ProfilePcap, "profile-pcap", "", "benign .pcap/.pcapng path for empirical shaper")
+	fs.StringVar(&cfg.ProfileLogs, "profile-logs", "", "matching Zeek logs directory for empirical shaper")
+	fs.StringVar(&cfg.ProfileJA4Prefix, "profile-ja4-prefix", "", "optional JA4 prefix filter when sampling empirical profile")
+	fs.DurationVar(&cfg.MaxIPD, "max-ipd", 250*time.Millisecond, "cap on sampled IPD delay (0 = uncapped)")
 	fs.Int64Var(&cfg.Bytes, "bytes", 5242880, "total payload bytes in exfil mode")
 	fs.IntVar(&cfg.Chunk, "chunk", 16384, "frame chunk size in exfil mode")
 	fs.DurationVar(&cfg.Interval, "interval", 2*time.Second, "beacon interval in beacon mode")

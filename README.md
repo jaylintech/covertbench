@@ -1,12 +1,14 @@
-# covertbench (Sprint 1 + Sprint 2)
+# covertbench (Sprints 1–4)
 
-A zero-ops, offline benchmarking suite for covert network channels and passive encrypted-traffic detection. All components communicate exclusively via `.pcap` files and frozen `v1.0` JSON schemas (`internal/schema`).
+A zero-ops, offline benchmarking suite for covert network channels, empirical traffic shaping, and passive encrypted-traffic detection. All components communicate exclusively via `.pcap` files and frozen `v1.0` JSON schemas (`internal/schema`).
 
 ## Components
 
 - **`cmd/ch-tls`**: Naive TLS 1.3 covert channel (`crypto/tls`, auto-generated in-memory ECDSA P-256 certificate) supporting `exfil` and `beacon` modes.
+- **`cmd/ch-utls`**: Handshake-mimicking TLS 1.3 covert channel (`refraction-networking/utls >= v1.8.2`) supporting `firefox`, `chrome`, and `randomized` profiles, single-write framing, and optional `-shaper empirical`.
+- **`internal/shape`**: Empirical traffic-shaping middleware (`ShapedTransport`) wrapping any `channel.Transport` to fragment, chaff-pad, and delay packets using record lengths and IPDs sampled from a benign `.pcap`.
 - **`cmd/probe`**: Offline Zeek NDJSON (`conn.log` + `ssl.log`) and optional `.pcap`/`.pcapng` extractor outputting normalized `FlowFeatures` JSON (`schema_version: "1.0"`).
-- **`cmd/bench`**: Compares covert vs. benign `FlowFeatures` JSON datasets across JA4 uniqueness/collision, flow duration separation, byte-asymmetry separation, and (when populated) IPD entropy and TLS record-length entropy.
+- **`cmd/bench`**: Compares covert vs. benign `FlowFeatures` JSON datasets across JA4 uniqueness/collision, duration, byte asymmetry, IPD entropy, and TLS record-length entropy, with optional cohort filtering (`-match-ja4` / `-ja4-prefix`).
 - **`internal/pcaprec`**: Pure-Go `gopacket/pcapgo` reader, 5-tuple matcher, outer TLS 1.3 record-length parser (`ExtractTLSRecordLengths`), and 10ms-binned IPD Shannon entropy calculator (`IPDShannonEntropy`).
 - **`Dockerfile.zeek`**: Ephemeral `zeek/zeek:lts` + `zeek/foxio/ja4-zeek-scripts` + `tcpdump` image.
 
@@ -26,6 +28,15 @@ A zero-ops, offline benchmarking suite for covert network channels and passive e
 - `-notes`: optional notes stored in `RunManifest`
 - `-once`: server exits after handling one client session (default `false`)
 
+### `ch-utls`
+Supports all `ch-tls` flags plus:
+- `-profile`: uTLS ClientHello profile (`firefox`, `chrome`, `randomized`; default `firefox`)
+- `-shaper`: traffic shaper (`none` or `empirical`; default `none`)
+- `-profile-pcap`: benign `.pcap`/`.pcapng` path sampled when `-shaper empirical` (client)
+- `-profile-logs`: matching Zeek logs directory sampled when `-shaper empirical` (client)
+- `-profile-ja4-prefix`: optional JA4 prefix filter for sampling a specific browser cohort
+- `-max-ipd`: cap on sampled IPD delay (default `250ms`; `0` = uncapped)
+
 ### `probe`
 - `-logs`: directory containing Zeek NDJSON `conn.log` (and optional `ssl.log`) (required)
 - `-pcap`: optional matching `.pcap`/`.pcapng` for Sprint 2 TLS record lengths (`tls_record_lengths`) and IPD entropy (`ipd_entropy_bits`)
@@ -34,6 +45,8 @@ A zero-ops, offline benchmarking suite for covert network channels and passive e
 ### `bench`
 - `-covert`: path to covert `FlowFeatures` JSON file (required)
 - `-benign`: path to benign `FlowFeatures` JSON file (required)
+- `-match-ja4`: filter benign dataset to flows matching any non-empty JA4 in the covert dataset
+- `-ja4-prefix`: filter benign dataset to flows whose JA4 starts with this prefix
 - `-json`: emit `BenchReport` JSON instead of Markdown summary
 
 ## Quickstart: Windows (PowerShell + Docker Desktop)

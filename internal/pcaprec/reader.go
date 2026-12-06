@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/gopacket/gopacket"
@@ -91,6 +92,57 @@ func EnrichFlows(pcapPath string, records []zeeklog.FlowRecord) ([]schema.FlowFe
 		out = append(out, feat)
 	}
 	return out, nil
+}
+
+// ExtractEmpiricalProfile scans pcapPath for TCP flows matching records (and optional ja4Prefix)
+// and returns pooled outer TLS record lengths and client->server inter-packet delays (IPDs).
+func ExtractEmpiricalProfile(pcapPath string, records []zeeklog.FlowRecord, ja4Prefix string) ([]int, []time.Duration, error) {
+	streams := make(map[FlowKey]*streamData)
+	var keys []FlowKey
+	for _, rec := range records {
+		if rec.Features.Proto != "tcp" || rec.OrigP <= 0 {
+			continue
+		}
+		if ja4Prefix != "" && !strings.HasPrefix(rec.Features.JA4, ja4Prefix) {
+			continue
+		}
+		key := FlowKey{
+			OrigH: rec.Features.OrigH,
+			OrigP: rec.OrigP,
+			RespH: rec.Features.RespH,
+			RespP: rec.Features.RespP,
+		}
+		if _, exists := streams[key]; !exists {
+			streams[key] = &streamData{seen: make(map[seenSeg]struct{})}
+			keys = append(keys, key)
+		}
+	}
+
+	if len(streams) == 0 {
+		return nil, nil, fmt.Errorf("no matching TCP flows found for prefix %q", ja4Prefix)
+	}
+	if err := scanCapture(pcapPath, streams); err != nil {
+		return nil, nil, err
+	}
+
+	var (
+		recordLengths []int
+		ipds          []time.Duration
+	)
+	for _, key := range keys {
+		s := streams[key]
+		if lens := ExtractTLSRecordLengths(s.origPayload); len(lens) > 0 {
+			recordLengths = append(recordLengths, lens...)
+		}
+		for i := 1; i < len(s.origDataTimes); i++ {
+			dt := s.origDataTimes[i].Sub(s.origDataTimes[i-1])
+			if dt < 0 {
+				dt = 0
+			}
+			ipds = append(ipds, dt)
+		}
+	}
+	return recordLengths, ipds, nil
 }
 
 func scanCapture(pcapPath string, streams map[FlowKey]*streamData) error {
