@@ -89,6 +89,7 @@ type SeparationMetric struct {
 // BenchReport is the structured JSON output produced by cmd/bench -json.
 type BenchReport struct {
 	SchemaVersion              string            `json:"schema_version"`
+	CohortFilter               string            `json:"cohort_filter,omitempty"`
 	CovertFlowCount            int               `json:"covert_flow_count"`
 	BenignFlowCount            int               `json:"benign_flow_count"`
 	JA4Analysis                JA4Summary        `json:"ja4_analysis"`

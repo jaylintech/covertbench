@@ -36,7 +36,7 @@ func TestBenchOnTestdataFixtures(t *testing.T) {
 	writeFeaturesFixture(t, filepath.Join("..", "..", "testdata", "benign"), benignJSON)
 
 	var mdBuf bytes.Buffer
-	if err := runBench(covertJSON, benignJSON, false, &mdBuf); err != nil {
+	if err := runBench(benchOptions{CovertPath: covertJSON, BenignPath: benignJSON}, &mdBuf); err != nil {
 		t.Fatalf("runBench markdown: %v", err)
 	}
 	md := mdBuf.String()
@@ -47,7 +47,7 @@ func TestBenchOnTestdataFixtures(t *testing.T) {
 	}
 
 	var jsonBuf bytes.Buffer
-	if err := runBench(covertJSON, benignJSON, true, &jsonBuf); err != nil {
+	if err := runBench(benchOptions{CovertPath: covertJSON, BenignPath: benignJSON, AsJSON: true}, &jsonBuf); err != nil {
 		t.Fatalf("runBench json: %v", err)
 	}
 	var report schema.BenchReport
@@ -140,7 +140,7 @@ func TestBenchSprint2Metrics(t *testing.T) {
 	writeJSON(benignJSON, benign)
 
 	var mdBuf bytes.Buffer
-	if err := runBench(covertJSON, benignJSON, false, &mdBuf); err != nil {
+	if err := runBench(benchOptions{CovertPath: covertJSON, BenignPath: benignJSON}, &mdBuf); err != nil {
 		t.Fatalf("runBench markdown: %v", err)
 	}
 	md := mdBuf.String()
@@ -151,7 +151,7 @@ func TestBenchSprint2Metrics(t *testing.T) {
 	}
 
 	var jsonBuf bytes.Buffer
-	if err := runBench(covertJSON, benignJSON, true, &jsonBuf); err != nil {
+	if err := runBench(benchOptions{CovertPath: covertJSON, BenignPath: benignJSON, AsJSON: true}, &jsonBuf); err != nil {
 		t.Fatalf("runBench json: %v", err)
 	}
 	var report schema.BenchReport
@@ -163,5 +163,83 @@ func TestBenchSprint2Metrics(t *testing.T) {
 	}
 	if report.RecordLenEntropySeparation == nil || math.Abs(report.RecordLenEntropySeparation.ROCAUC-1.0) > 1e-9 {
 		t.Fatalf("unexpected RecordLenEntropySeparation: %+v", report.RecordLenEntropySeparation)
+	}
+}
+
+func TestBenchCohortFiltering(t *testing.T) {
+	tmp := t.TempDir()
+	covertJSON := filepath.Join(tmp, "covert-cohort.json")
+	benignJSON := filepath.Join(tmp, "benign-cohort.json")
+
+	writeJSON := func(path string, v any) {
+		raw, err := json.MarshalIndent(v, "", "  ")
+		if err != nil {
+			t.Fatalf("marshal: %v", err)
+		}
+		if err := os.WriteFile(path, raw, 0o644); err != nil {
+			t.Fatalf("write %s: %v", path, err)
+		}
+	}
+
+	covert := []schema.FlowFeatures{
+		{
+			SchemaVersion:      schema.SchemaVersion,
+			UID:                "CCovFF",
+			DurationSec:        12.0,
+			ByteAsymmetryRatio: 2.0,
+			JA4:                "t13d1517h2_8daaf6152771_3cbfd9057e0d",
+		},
+	}
+	benign := []schema.FlowFeatures{
+		{
+			SchemaVersion:      schema.SchemaVersion,
+			UID:                "CBenFF1",
+			DurationSec:        5.0,
+			ByteAsymmetryRatio: 0.2,
+			JA4:                "t13d1517h2_8daaf6152771_3cbfd9057e0d",
+		},
+		{
+			SchemaVersion:      schema.SchemaVersion,
+			UID:                "CBenLady",
+			DurationSec:        3.0,
+			ByteAsymmetryRatio: 0.1,
+			JA4:                "t13d1512h2_8daaf6152771_882d495ac381",
+		},
+		{
+			SchemaVersion:      schema.SchemaVersion,
+			UID:                "CBenChrome",
+			DurationSec:        4.0,
+			ByteAsymmetryRatio: 0.3,
+			JA4:                "t13d1516h2_8daaf6152771_0c27189014cf",
+		},
+	}
+	writeJSON(covertJSON, covert)
+	writeJSON(benignJSON, benign)
+
+	var matchOut bytes.Buffer
+	if err := runBench(benchOptions{CovertPath: covertJSON, BenignPath: benignJSON, MatchJA4: true, AsJSON: true}, &matchOut); err != nil {
+		t.Fatalf("runBench -match-ja4: %v", err)
+	}
+	var matchReport schema.BenchReport
+	if err := json.Unmarshal(matchOut.Bytes(), &matchReport); err != nil {
+		t.Fatalf("unmarshal matchReport: %v", err)
+	}
+	if matchReport.CohortFilter != "match-ja4" || matchReport.BenignFlowCount != 1 {
+		t.Fatalf("unexpected match-ja4 report: filter=%q count=%d", matchReport.CohortFilter, matchReport.BenignFlowCount)
+	}
+
+	var prefixOut bytes.Buffer
+	if err := runBench(benchOptions{CovertPath: covertJSON, BenignPath: benignJSON, JA4Prefix: "t13d1512h2_8daaf6152771"}, &prefixOut); err != nil {
+		t.Fatalf("runBench -ja4-prefix: %v", err)
+	}
+	if !strings.Contains(prefixOut.String(), "ja4-prefix:t13d1512h2_8daaf6152771") || !strings.Contains(prefixOut.String(), "**Benign flows:** 1") {
+		t.Fatalf("unexpected prefix markdown output:\n%s", prefixOut.String())
+	}
+
+	if err := runBench(benchOptions{CovertPath: covertJSON, BenignPath: benignJSON, JA4Prefix: "t13d9999zz"}, &prefixOut); err == nil {
+		t.Fatal("expected error when cohort prefix matches 0 benign flows")
+	}
+	if err := runBench(benchOptions{CovertPath: covertJSON, BenignPath: benignJSON, MatchJA4: true, JA4Prefix: "t13d"}, &prefixOut); err == nil {
+		t.Fatal("expected error when both -match-ja4 and -ja4-prefix are set")
 	}
 }

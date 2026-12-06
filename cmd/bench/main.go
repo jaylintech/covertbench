@@ -299,6 +299,9 @@ func countMatch(vals []float64, dir string, thresh float64) int {
 func formatMarkdown(r schema.BenchReport) string {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "## covertbench Summary (`schema_version: %s`)\n\n", r.SchemaVersion)
+	if r.CohortFilter != "" {
+		fmt.Fprintf(&sb, "- **Benign cohort filter:** `%s`\n", r.CohortFilter)
+	}
 	fmt.Fprintf(&sb, "- **Covert flows:** %d (%d TLS w/ JA4)\n", r.CovertFlowCount, r.JA4Analysis.CovertTLSFlows)
 	fmt.Fprintf(&sb, "- **Benign flows:** %d (%d TLS w/ JA4)\n\n", r.BenignFlowCount, r.JA4Analysis.BenignTLSFlows)
 
@@ -349,16 +352,72 @@ func formatMarkdown(r schema.BenchReport) string {
 	return sb.String()
 }
 
-func runBench(covertPath, benignPath string, asJSON bool, stdout io.Writer) error {
-	if covertPath == "" || benignPath == "" {
+type benchOptions struct {
+	CovertPath string
+	BenignPath string
+	MatchJA4   bool
+	JA4Prefix  string
+	AsJSON     bool
+}
+
+func filterBenignCohort(covert, benign []schema.FlowFeatures, matchJA4 bool, ja4Prefix string) ([]schema.FlowFeatures, string, error) {
+	if matchJA4 && ja4Prefix != "" {
+		return nil, "", fmt.Errorf("-match-ja4 and -ja4-prefix are mutually exclusive")
+	}
+	if !matchJA4 && ja4Prefix == "" {
+		return benign, "", nil
+	}
+
+	var (
+		filtered []schema.FlowFeatures
+		label    string
+	)
+	if matchJA4 {
+		label = "match-ja4"
+		wanted := make(map[string]struct{})
+		for _, f := range covert {
+			if f.JA4 != "" {
+				wanted[f.JA4] = struct{}{}
+			}
+		}
+		if len(wanted) == 0 {
+			return nil, "", fmt.Errorf("-match-ja4: covert dataset has no flows with non-empty JA4")
+		}
+		for _, f := range benign {
+			if _, ok := wanted[f.JA4]; ok {
+				filtered = append(filtered, f)
+			}
+		}
+	} else {
+		label = "ja4-prefix:" + ja4Prefix
+		for _, f := range benign {
+			if strings.HasPrefix(f.JA4, ja4Prefix) {
+				filtered = append(filtered, f)
+			}
+		}
+	}
+
+	if len(filtered) == 0 {
+		return nil, "", fmt.Errorf("cohort filter %q matched 0 benign flows", label)
+	}
+	return filtered, label, nil
+}
+
+func runBench(opts benchOptions, stdout io.Writer) error {
+	if opts.CovertPath == "" || opts.BenignPath == "" {
 		return fmt.Errorf("-covert and -benign are required")
 	}
 
-	covert, err := loadFeatures(covertPath)
+	covert, err := loadFeatures(opts.CovertPath)
 	if err != nil {
 		return err
 	}
-	benign, err := loadFeatures(benignPath)
+	benign, err := loadFeatures(opts.BenignPath)
+	if err != nil {
+		return err
+	}
+
+	benign, cohortLabel, err := filterBenignCohort(covert, benign, opts.MatchJA4, opts.JA4Prefix)
 	if err != nil {
 		return err
 	}
@@ -367,8 +426,9 @@ func runBench(covertPath, benignPath string, asJSON bool, stdout io.Writer) erro
 	if err != nil {
 		return err
 	}
+	report.CohortFilter = cohortLabel
 
-	if asJSON {
+	if opts.AsJSON {
 		raw, err := json.MarshalIndent(report, "", "  ")
 		if err != nil {
 			return fmt.Errorf("marshal report: %w", err)
@@ -383,14 +443,15 @@ func runBench(covertPath, benignPath string, asJSON bool, stdout io.Writer) erro
 }
 
 func main() {
-	var covertPath, benignPath string
-	var asJSON bool
-	flag.StringVar(&covertPath, "covert", "", "path to covert FlowFeatures JSON file")
-	flag.StringVar(&benignPath, "benign", "", "path to benign FlowFeatures JSON file")
-	flag.BoolVar(&asJSON, "json", false, "emit BenchReport JSON instead of Markdown")
+	var opts benchOptions
+	flag.StringVar(&opts.CovertPath, "covert", "", "path to covert FlowFeatures JSON file")
+	flag.StringVar(&opts.BenignPath, "benign", "", "path to benign FlowFeatures JSON file")
+	flag.BoolVar(&opts.MatchJA4, "match-ja4", false, "filter benign dataset to flows matching any JA4 in the covert dataset")
+	flag.StringVar(&opts.JA4Prefix, "ja4-prefix", "", "filter benign dataset to flows whose JA4 starts with this prefix")
+	flag.BoolVar(&opts.AsJSON, "json", false, "emit BenchReport JSON instead of Markdown")
 	flag.Parse()
 
-	if err := runBench(covertPath, benignPath, asJSON, os.Stdout); err != nil {
+	if err := runBench(opts, os.Stdout); err != nil {
 		fmt.Fprintf(os.Stderr, "bench: %v\n", err)
 		os.Exit(1)
 	}

@@ -4,15 +4,20 @@ SHELL := /bin/bash
 ZEEK_IMAGE := covertbench-zeek
 PCAP ?= captures/run01.pcap
 OUTDIR ?= captures/run01/logs
+CHANNEL ?= ch-tls
+PROFILE ?= firefox
 MODE ?= exfil
 RUN ?= docker-run01
 BYTES ?= 5242880
 COUNT ?= 30
 INTERVAL ?= 2s
+EXTRA_SERVER_ARGS ?=
+EXTRA_CLIENT_ARGS ?=
 
 build:
 	mkdir -p bin
 	go build -o bin/ch-tls ./cmd/ch-tls
+	go build -o bin/ch-utls ./cmd/ch-utls
 	go build -o bin/probe ./cmd/probe
 	go build -o bin/bench ./cmd/bench
 
@@ -50,11 +55,13 @@ zeek-run:
 
 capture-docker:
 	mkdir -p "bin" "captures/$(RUN)"
-	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o bin/ch-tls-linux ./cmd/ch-tls
+	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o bin/$(CHANNEL)-linux ./cmd/$(CHANNEL)
 	@set -euo pipefail; \
 	NET="covertbench-lab"; \
 	SRV="covertbench-srv-$(RUN)"; \
 	CAP="covertbench-cap-$(RUN)"; \
+	PROFILE_ARG=""; \
+	if [ "$(CHANNEL)" = "ch-utls" ]; then PROFILE_ARG="-profile $(PROFILE)"; fi; \
 	cleanup() { \
 		docker rm -f "$$CAP" "$$SRV" >/dev/null 2>&1 || true; \
 		docker network rm "$$NET" >/dev/null 2>&1 || true; \
@@ -63,13 +70,13 @@ capture-docker:
 	docker network create --driver bridge --internal "$$NET" >/dev/null; \
 	docker run -d --name "$$SRV" --network "$$NET" --network-alias covert-srv \
 		-v "$(CURDIR)/bin:/bin-host:ro" $(ZEEK_IMAGE) \
-		/bin-host/ch-tls-linux -role server -addr 0.0.0.0:443 -mode $(MODE) -once >/dev/null; \
+		/bin-host/$(CHANNEL)-linux -role server -addr 0.0.0.0:443 -mode $(MODE) -once $(EXTRA_SERVER_ARGS) >/dev/null; \
 	docker run -d --name "$$CAP" --network "container:$$SRV" --cap-add NET_RAW --cap-add NET_ADMIN \
 		-v "$(CURDIR)/captures/$(RUN):/cap" $(ZEEK_IMAGE) \
 		tcpdump -i eth0 -s 0 -U -w /cap/traffic.pcap "tcp port 443" >/dev/null; \
 	sleep 1; \
 	docker run --rm --network "$$NET" \
-		-v "$(CURDIR)/bin:/bin-host:ro" -v "$(CURDIR)/captures/$(RUN):/cap" $(ZEEK_IMAGE) \
-		/bin-host/ch-tls-linux -role client -addr covert-srv:443 -mode $(MODE) -bytes $(BYTES) -count $(COUNT) -interval $(INTERVAL) -manifest /cap/manifest.json; \
+		-v "$(CURDIR)/bin:/bin-host:ro" -v "$(CURDIR)/captures:/captures-ro:ro" -v "$(CURDIR)/captures/$(RUN):/cap" $(ZEEK_IMAGE) \
+		/bin-host/$(CHANNEL)-linux -role client -addr covert-srv:443 -mode $(MODE) $$PROFILE_ARG -bytes $(BYTES) -count $(COUNT) -interval $(INTERVAL) -manifest /cap/manifest.json $(EXTRA_CLIENT_ARGS); \
 	sleep 1; \
 	docker stop -s INT "$$CAP" >/dev/null

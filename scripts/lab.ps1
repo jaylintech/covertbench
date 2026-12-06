@@ -5,12 +5,18 @@ param(
 
     [string]$Pcap = "captures/run01/traffic.pcap",
     [string]$OutDir = "captures/run01/logs",
+    [ValidateSet("ch-tls", "ch-utls")]
+    [string]$Channel = "ch-tls",
+    [ValidateSet("firefox", "chrome", "randomized")]
+    [string]$Profile = "firefox",
     [ValidateSet("exfil", "beacon")]
     [string]$Mode = "exfil",
     [string]$Run = "run01",
     [int64]$Bytes = 5242880,
     [int]$Count = 30,
-    [string]$Interval = "2s"
+    [string]$Interval = "2s",
+    [string[]]$ExtraServerArgs = @(),
+    [string[]]$ExtraClientArgs = @()
 )
 
 $ErrorActionPreference = "Stop"
@@ -47,9 +53,10 @@ try {
         "build" {
             New-Item -ItemType Directory -Force -Path (Join-Path $RepoRoot "bin") | Out-Null
             Invoke-Checked "go" @("build", "-o", "bin/ch-tls.exe", "./cmd/ch-tls")
+            Invoke-Checked "go" @("build", "-o", "bin/ch-utls.exe", "./cmd/ch-utls")
             Invoke-Checked "go" @("build", "-o", "bin/probe.exe", "./cmd/probe")
             Invoke-Checked "go" @("build", "-o", "bin/bench.exe", "./cmd/bench")
-            Write-Host "Built bin/ch-tls.exe, bin/probe.exe, bin/bench.exe"
+            Write-Host "Built bin/ch-tls.exe, bin/ch-utls.exe, bin/probe.exe, bin/bench.exe"
         }
 
         "test" {
@@ -92,9 +99,11 @@ try {
 
         "capture-docker" {
             $binDir = Join-Path $RepoRoot "bin"
-            $capDir = Join-Path $RepoRoot ("captures" + [System.IO.Path]::DirectorySeparatorChar + $Run)
+            $allCapsDir = Join-Path $RepoRoot "captures"
+            $capDir = Join-Path $allCapsDir $Run
             New-Item -ItemType Directory -Force -Path $binDir, $capDir | Out-Null
 
+            $linuxBin = "bin/$Channel-linux"
             $prevGOOS = $env:GOOS
             $prevGOARCH = $env:GOARCH
             $prevCGO = $env:CGO_ENABLED
@@ -102,7 +111,7 @@ try {
                 $env:GOOS = "linux"
                 $env:GOARCH = "amd64"
                 $env:CGO_ENABLED = "0"
-                Invoke-Checked "go" @("build", "-o", "bin/ch-tls-linux", "./cmd/ch-tls")
+                Invoke-Checked "go" @("build", "-o", $linuxBin, "./cmd/$Channel")
             } finally {
                 $env:GOOS = $prevGOOS
                 $env:GOARCH = $prevGOARCH
@@ -128,19 +137,20 @@ try {
                 Remove-DockerQuiet @("network", "rm", $netName)
                 Invoke-Checked "docker" @("network", "create", "--driver", "bridge", "--internal", $netName)
 
-                Invoke-Checked "docker" @(
+                $srvArgs = @(
                     "run", "-d",
                     "--name", $srvName,
                     "--network", $netName,
                     "--network-alias", "covert-srv",
                     "-v", "${binDir}:/bin-host:ro",
                     $ZeekImage,
-                    "/bin-host/ch-tls-linux",
+                    "/bin-host/$Channel-linux",
                     "-role", "server",
                     "-addr", "0.0.0.0:443",
                     "-mode", $Mode,
                     "-once"
-                )
+                ) + $ExtraServerArgs
+                Invoke-Checked "docker" $srvArgs
 
                 Invoke-Checked "docker" @(
                     "run", "-d",
@@ -155,13 +165,14 @@ try {
 
                 Start-Sleep -Seconds 1
 
-                Invoke-Checked "docker" @(
+                $cliArgs = @(
                     "run", "--rm",
                     "--network", $netName,
                     "-v", "${binDir}:/bin-host:ro",
+                    "-v", "${allCapsDir}:/captures-ro:ro",
                     "-v", "${capDir}:/cap",
                     $ZeekImage,
-                    "/bin-host/ch-tls-linux",
+                    "/bin-host/$Channel-linux",
                     "-role", "client",
                     "-addr", "covert-srv:443",
                     "-mode", $Mode,
@@ -170,6 +181,13 @@ try {
                     "-interval", $Interval,
                     "-manifest", "/cap/manifest.json"
                 )
+                if ($Channel -eq "ch-utls") {
+                    $cliArgs += @("-profile", $Profile)
+                }
+                if ($ExtraClientArgs.Count -gt 0) {
+                    $cliArgs += $ExtraClientArgs
+                }
+                Invoke-Checked "docker" $cliArgs
 
                 Start-Sleep -Seconds 1
                 Remove-DockerQuiet @("stop", "-s", "INT", $capName)
