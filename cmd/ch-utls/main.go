@@ -48,6 +48,8 @@ type Config struct {
 	Mode             string
 	Profile          string
 	Shaper           string
+	SampleMode       string
+	ChaffRatio       float64
 	ProfilePcap      string
 	ProfileLogs      string
 	ProfileJA4Prefix string
@@ -142,13 +144,15 @@ func writeAll(w io.Writer, data []byte) error {
 func selectClientHelloID(profile string) (utls.ClientHelloID, error) {
 	switch profile {
 	case "", "firefox":
-		return utls.HelloFirefox_Auto, nil
+		return utls.HelloCustom, nil
+	case "firefox120":
+		return utls.HelloFirefox_120, nil
 	case "chrome":
 		return utls.HelloChrome_Auto, nil
 	case "randomized":
 		return utls.HelloRandomizedALPN, nil
 	default:
-		return utls.ClientHelloID{}, fmt.Errorf("unknown -profile %q: expected firefox, chrome, or randomized", profile)
+		return utls.ClientHelloID{}, fmt.Errorf("unknown -profile %q: expected firefox, firefox120, chrome, or randomized", profile)
 	}
 }
 
@@ -285,7 +289,10 @@ func handleServerConn(ctx context.Context, conn *tls.Conn, cfg Config) {
 	}
 
 	if cfg.Shaper == "empirical" {
-		shaped, err := shape.NewShapedTransport(tr, shape.DefaultServerProfile(), shape.Options{MaxIPD: 0})
+		shaped, err := shape.NewShapedTransport(tr, shape.DefaultServerProfile(), shape.Options{
+			MaxIPD:               0,
+			DownstreamChaffRatio: cfg.ChaffRatio,
+		})
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "server shaper error: %v\n", err)
 			return
@@ -364,7 +371,7 @@ func RunClient(ctx context.Context, cfg Config) (schema.RunManifest, error) {
 	case "none":
 	case "empirical":
 		var err error
-		shapeProfile, err = shape.LoadProfile(cfg.ProfilePcap, cfg.ProfileLogs, cfg.ProfileJA4Prefix)
+		shapeProfile, err = shape.LoadProfileWithMode(cfg.ProfilePcap, cfg.ProfileLogs, cfg.ProfileJA4Prefix, cfg.SampleMode)
 		if err != nil {
 			return schema.RunManifest{}, fmt.Errorf("load empirical profile: %w", err)
 		}
@@ -395,6 +402,13 @@ func RunClient(ctx context.Context, cfg Config) (schema.RunManifest, error) {
 		ServerName:         sni,
 		InsecureSkipVerify: true, // Lab self-signed server certificate.
 	}, helloID)
+	if profile == "firefox" {
+		spec := firefoxModernSpec(sni)
+		if err := uconn.ApplyPreset(&spec); err != nil {
+			_ = uconn.Close()
+			return schema.RunManifest{}, fmt.Errorf("apply modern firefox preset: %w", err)
+		}
+	}
 
 	if err := uconn.HandshakeContext(ctx); err != nil {
 		_ = uconn.Close()
@@ -565,8 +579,10 @@ func parseFlags(args []string) (Config, error) {
 	fs.StringVar(&cfg.Role, "role", "", "role: server or client")
 	fs.StringVar(&cfg.Addr, "addr", "10.99.0.2:443", "listen or target host:port")
 	fs.StringVar(&cfg.Mode, "mode", "exfil", "traffic mode: exfil or beacon")
-	fs.StringVar(&cfg.Profile, "profile", "firefox", "uTLS ClientHello profile: firefox, chrome, or randomized")
+	fs.StringVar(&cfg.Profile, "profile", "firefox", "uTLS ClientHello profile: firefox, firefox120, chrome, or randomized")
 	fs.StringVar(&cfg.Shaper, "shaper", "none", "traffic shaper: none or empirical")
+	fs.StringVar(&cfg.SampleMode, "sample-mode", shape.SampleModeSingleFlow, "empirical sampling mode: single-flow or pooled")
+	fs.Float64Var(&cfg.ChaffRatio, "chaff-ratio", 0, "server-side downstream chaff bytes per inbound chunk byte (e.g. 2.5)")
 	fs.StringVar(&cfg.ProfilePcap, "profile-pcap", "", "benign .pcap/.pcapng path for empirical shaper")
 	fs.StringVar(&cfg.ProfileLogs, "profile-logs", "", "matching Zeek logs directory for empirical shaper")
 	fs.StringVar(&cfg.ProfileJA4Prefix, "profile-ja4-prefix", "", "optional JA4 prefix filter when sampling empirical profile")

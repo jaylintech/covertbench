@@ -94,11 +94,24 @@ func EnrichFlows(pcapPath string, records []zeeklog.FlowRecord) ([]schema.FlowFe
 	return out, nil
 }
 
-// ExtractEmpiricalProfile scans pcapPath for TCP flows matching records (and optional ja4Prefix)
-// and returns pooled outer TLS record lengths and client->server inter-packet delays (IPDs).
-func ExtractEmpiricalProfile(pcapPath string, records []zeeklog.FlowRecord, ja4Prefix string) ([]int, []time.Duration, error) {
+// FlowSample holds per-flow outer TLS record lengths and client->server IPDs for empirical sampling.
+type FlowSample struct {
+	UID           string
+	JA4           string
+	RecordLengths []int
+	IPDs          []time.Duration
+}
+
+// ExtractFlowSamples scans pcapPath for TCP flows matching records (and optional ja4Prefix)
+// and returns per-flow outer TLS record lengths and client->server inter-packet delays.
+func ExtractFlowSamples(pcapPath string, records []zeeklog.FlowRecord, ja4Prefix string) ([]FlowSample, error) {
 	streams := make(map[FlowKey]*streamData)
-	var keys []FlowKey
+	type flowMeta struct {
+		uid string
+		ja4 string
+		key FlowKey
+	}
+	var matched []flowMeta
 	for _, rec := range records {
 		if rec.Features.Proto != "tcp" || rec.OrigP <= 0 {
 			continue
@@ -114,26 +127,26 @@ func ExtractEmpiricalProfile(pcapPath string, records []zeeklog.FlowRecord, ja4P
 		}
 		if _, exists := streams[key]; !exists {
 			streams[key] = &streamData{seen: make(map[seenSeg]struct{})}
-			keys = append(keys, key)
 		}
+		matched = append(matched, flowMeta{
+			uid: rec.Features.UID,
+			ja4: rec.Features.JA4,
+			key: key,
+		})
 	}
 
 	if len(streams) == 0 {
-		return nil, nil, fmt.Errorf("no matching TCP flows found for prefix %q", ja4Prefix)
+		return nil, fmt.Errorf("no matching TCP flows found for prefix %q", ja4Prefix)
 	}
 	if err := scanCapture(pcapPath, streams); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
-	var (
-		recordLengths []int
-		ipds          []time.Duration
-	)
-	for _, key := range keys {
-		s := streams[key]
-		if lens := ExtractTLSRecordLengths(s.origPayload); len(lens) > 0 {
-			recordLengths = append(recordLengths, lens...)
-		}
+	samples := make([]FlowSample, 0, len(matched))
+	for _, m := range matched {
+		s := streams[m.key]
+		lens := ExtractTLSRecordLengths(s.origPayload)
+		ipds := make([]time.Duration, 0, len(s.origDataTimes))
 		for i := 1; i < len(s.origDataTimes); i++ {
 			dt := s.origDataTimes[i].Sub(s.origDataTimes[i-1])
 			if dt < 0 {
@@ -141,6 +154,30 @@ func ExtractEmpiricalProfile(pcapPath string, records []zeeklog.FlowRecord, ja4P
 			}
 			ipds = append(ipds, dt)
 		}
+		samples = append(samples, FlowSample{
+			UID:           m.uid,
+			JA4:           m.ja4,
+			RecordLengths: lens,
+			IPDs:          ipds,
+		})
+	}
+	return samples, nil
+}
+
+// ExtractEmpiricalProfile scans pcapPath for TCP flows matching records (and optional ja4Prefix)
+// and returns pooled outer TLS record lengths and client->server inter-packet delays (IPDs).
+func ExtractEmpiricalProfile(pcapPath string, records []zeeklog.FlowRecord, ja4Prefix string) ([]int, []time.Duration, error) {
+	samples, err := ExtractFlowSamples(pcapPath, records, ja4Prefix)
+	if err != nil {
+		return nil, nil, err
+	}
+	var (
+		recordLengths []int
+		ipds          []time.Duration
+	)
+	for _, s := range samples {
+		recordLengths = append(recordLengths, s.RecordLengths...)
+		ipds = append(ipds, s.IPDs...)
 	}
 	return recordLengths, ipds, nil
 }

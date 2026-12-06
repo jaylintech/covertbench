@@ -7,7 +7,7 @@ param(
     [string]$OutDir = "captures/run01/logs",
     [ValidateSet("ch-tls", "ch-utls")]
     [string]$Channel = "ch-tls",
-    [ValidateSet("firefox", "chrome", "randomized")]
+    [ValidateSet("firefox", "firefox120", "chrome", "randomized")]
     [string]$Profile = "firefox",
     [ValidateSet("exfil", "beacon")]
     [string]$Mode = "exfil",

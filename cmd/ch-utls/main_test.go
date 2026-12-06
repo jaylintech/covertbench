@@ -17,7 +17,7 @@ import (
 )
 
 func TestUTLSExfilAndBeaconProfiles(t *testing.T) {
-	for _, profile := range []string{"firefox", "chrome"} {
+	for _, profile := range []string{"firefox", "firefox120", "chrome"} {
 		t.Run(profile+"-exfil", func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			defer cancel()
@@ -188,11 +188,12 @@ func TestUTLSEmpiricalShapedExfilAndBeacon(t *testing.T) {
 		defer cancel()
 
 		addr, wait, err := StartServer(ctx, Config{
-			Role:   "server",
-			Addr:   "127.0.0.1:0",
-			Mode:   "exfil",
-			Shaper: "empirical",
-			Once:   true,
+			Role:       "server",
+			Addr:       "127.0.0.1:0",
+			Mode:       "exfil",
+			Shaper:     "empirical",
+			ChaffRatio: 2.5,
+			Once:       true,
 		})
 		if err != nil {
 			t.Fatalf("StartServer: %v", err)
@@ -205,6 +206,7 @@ func TestUTLSEmpiricalShapedExfilAndBeacon(t *testing.T) {
 			Mode:             "exfil",
 			Profile:          "firefox",
 			Shaper:           "empirical",
+			SampleMode:       "single-flow",
 			ProfilePcap:      pcapPath,
 			ProfileLogs:      logsDir,
 			ProfileJA4Prefix: "t13d1517h2_8daaf6152771",

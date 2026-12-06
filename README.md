@@ -30,8 +30,10 @@ A zero-ops, offline benchmarking suite for covert network channels, empirical tr
 
 ### `ch-utls`
 Supports all `ch-tls` flags plus:
-- `-profile`: uTLS ClientHello profile (`firefox`, `chrome`, `randomized`; default `firefox`)
+- `-profile`: uTLS ClientHello profile (`firefox`, `firefox120`, `chrome`, `randomized`; default `firefox`, matching modern Firefox `t13d1517h2_8daaf6152771_3cbfd9057e0d`)
 - `-shaper`: traffic shaper (`none` or `empirical`; default `none`)
+- `-sample-mode`: empirical sampling mode (`single-flow` median-entropy flow or `pooled`; default `single-flow`)
+- `-chaff-ratio`: server-side downstream chaff ratio per inbound chunk byte when `-shaper empirical` (e.g. `2.5`; default `0`)
 - `-profile-pcap`: benign `.pcap`/`.pcapng` path sampled when `-shaper empirical` (client)
 - `-profile-logs`: matching Zeek logs directory sampled when `-shaper empirical` (client)
 - `-profile-ja4-prefix`: optional JA4 prefix filter for sampling a specific browser cohort
