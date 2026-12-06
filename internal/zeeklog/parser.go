@@ -16,8 +16,10 @@ import (
 const maxLineBytes = 4 * 1024 * 1024 // 4 MiB
 
 type connRecord struct {
+	TS        float64 `json:"ts"`
 	UID       string  `json:"uid"`
 	OrigH     string  `json:"id.orig_h"`
+	OrigP     int     `json:"id.orig_p"`
 	RespH     string  `json:"id.resp_h"`
 	RespP     int     `json:"id.resp_p"`
 	Proto     string  `json:"proto"`
@@ -32,6 +34,13 @@ type connRecord struct {
 	JA4LS     string  `json:"ja4ls"`
 }
 
+// FlowRecord wraps FlowFeatures with Zeek 5-tuple matching metadata needed for offline .pcap enrichment.
+type FlowRecord struct {
+	Features schema.FlowFeatures
+	OrigP    int
+	StartTS  float64
+}
+
 type sslRecord struct {
 	UID  string `json:"uid"`
 	JA4  string `json:"ja4"`
@@ -41,6 +50,20 @@ type sslRecord struct {
 // ParseDir reads conn.log (required) and ssl.log (optional) from logDir, joins on uid,
 // and returns normalized v1.0 FlowFeatures records.
 func ParseDir(logDir string) ([]schema.FlowFeatures, error) {
+	records, err := ParseDirWithMeta(logDir)
+	if err != nil {
+		return nil, err
+	}
+	features := make([]schema.FlowFeatures, 0, len(records))
+	for _, r := range records {
+		features = append(features, r.Features)
+	}
+	return features, nil
+}
+
+// ParseDirWithMeta reads conn.log and ssl.log from logDir and preserves OrigP and StartTS
+// for matching flows against raw packet captures.
+func ParseDirWithMeta(logDir string) ([]FlowRecord, error) {
 	sslByUID, err := parseSSLLog(filepath.Join(logDir, "ssl.log"))
 	if err != nil {
 		return nil, err
@@ -51,35 +74,39 @@ func ParseDir(logDir string) ([]schema.FlowFeatures, error) {
 		return nil, err
 	}
 
-	features := make([]schema.FlowFeatures, 0, len(conns))
+	records := make([]FlowRecord, 0, len(conns))
 	for _, c := range conns {
 		ssl := sslByUID[c.UID]
 		denom := c.RespBytes
 		if denom < 1 {
 			denom = 1
 		}
-		features = append(features, schema.FlowFeatures{
-			SchemaVersion:      schema.SchemaVersion,
-			UID:                c.UID,
-			OrigH:              c.OrigH,
-			RespH:              c.RespH,
-			RespP:              c.RespP,
-			Proto:              c.Proto,
-			DurationSec:        c.Duration,
-			OrigBytes:          c.OrigBytes,
-			RespBytes:          c.RespBytes,
-			OrigPkts:           c.OrigPkts,
-			RespPkts:           c.RespPkts,
-			ByteAsymmetryRatio: float64(c.OrigBytes) / float64(denom),
-			JA4:                ssl.JA4,
-			JA4S:               ssl.JA4S,
-			JA4T:               c.JA4T,
-			JA4TS:              c.JA4TS,
-			JA4L:               c.JA4L,
-			JA4LS:              c.JA4LS,
+		records = append(records, FlowRecord{
+			OrigP:   c.OrigP,
+			StartTS: c.TS,
+			Features: schema.FlowFeatures{
+				SchemaVersion:      schema.SchemaVersion,
+				UID:                c.UID,
+				OrigH:              c.OrigH,
+				RespH:              c.RespH,
+				RespP:              c.RespP,
+				Proto:              c.Proto,
+				DurationSec:        c.Duration,
+				OrigBytes:          c.OrigBytes,
+				RespBytes:          c.RespBytes,
+				OrigPkts:           c.OrigPkts,
+				RespPkts:           c.RespPkts,
+				ByteAsymmetryRatio: float64(c.OrigBytes) / float64(denom),
+				JA4:                ssl.JA4,
+				JA4S:               ssl.JA4S,
+				JA4T:               c.JA4T,
+				JA4TS:              c.JA4TS,
+				JA4L:               c.JA4L,
+				JA4LS:              c.JA4LS,
+			},
 		})
 	}
-	return features, nil
+	return records, nil
 }
 
 func parseSSLLog(path string) (map[string]sslRecord, error) {

@@ -1,12 +1,13 @@
-# covertbench (Sprint 1)
+# covertbench (Sprint 1 + Sprint 2)
 
 A zero-ops, offline benchmarking suite for covert network channels and passive encrypted-traffic detection. All components communicate exclusively via `.pcap` files and frozen `v1.0` JSON schemas (`internal/schema`).
 
 ## Components
 
 - **`cmd/ch-tls`**: Naive TLS 1.3 covert channel (`crypto/tls`, auto-generated in-memory ECDSA P-256 certificate) supporting `exfil` and `beacon` modes.
-- **`cmd/probe`**: Offline Zeek NDJSON (`conn.log` + `ssl.log`) extractor outputting normalized `FlowFeatures` JSON (`schema_version: "1.0"`).
-- **`cmd/bench`**: Compares covert vs. benign `FlowFeatures` JSON datasets across JA4 uniqueness/collision, flow duration separation, and byte-asymmetry separation.
+- **`cmd/probe`**: Offline Zeek NDJSON (`conn.log` + `ssl.log`) and optional `.pcap`/`.pcapng` extractor outputting normalized `FlowFeatures` JSON (`schema_version: "1.0"`).
+- **`cmd/bench`**: Compares covert vs. benign `FlowFeatures` JSON datasets across JA4 uniqueness/collision, flow duration separation, byte-asymmetry separation, and (when populated) IPD entropy and TLS record-length entropy.
+- **`internal/pcaprec`**: Pure-Go `gopacket/pcapgo` reader, 5-tuple matcher, outer TLS 1.3 record-length parser (`ExtractTLSRecordLengths`), and 10ms-binned IPD Shannon entropy calculator (`IPDShannonEntropy`).
 - **`Dockerfile.zeek`**: Ephemeral `zeek/zeek:lts` + `zeek/foxio/ja4-zeek-scripts` + `tcpdump` image.
 
 ## CLI Reference
@@ -27,6 +28,7 @@ A zero-ops, offline benchmarking suite for covert network channels and passive e
 
 ### `probe`
 - `-logs`: directory containing Zeek NDJSON `conn.log` (and optional `ssl.log`) (required)
+- `-pcap`: optional matching `.pcap`/`.pcapng` for Sprint 2 TLS record lengths (`tls_record_lengths`) and IPD entropy (`ipd_entropy_bits`)
 - `-out`: output JSON path (writes to stdout if omitted)
 
 ### `bench`

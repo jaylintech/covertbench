@@ -50,14 +50,65 @@ func evaluateReport(covert, benign []schema.FlowFeatures) (schema.BenchReport, e
 		benignAsym[i] = f.ByteAsymmetryRatio
 	}
 
-	return schema.BenchReport{
+	report := schema.BenchReport{
 		SchemaVersion:       schema.SchemaVersion,
 		CovertFlowCount:     len(covert),
 		BenignFlowCount:     len(benign),
 		JA4Analysis:         ja4,
 		DurationSeparation:  analyzeSeparation("duration_sec", covertDurs, benignDurs),
 		AsymmetrySeparation: analyzeSeparation("byte_asymmetry_ratio", covertAsym, benignAsym),
-	}, nil
+	}
+
+	if covIPD, benIPD := collectIPDEntropies(covert), collectIPDEntropies(benign); len(covIPD) > 0 && len(benIPD) > 0 {
+		m := analyzeSeparation("ipd_entropy_bits", covIPD, benIPD)
+		report.IPDEntropySeparation = &m
+	}
+	if covRec, benRec := collectRecordLenEntropies(covert), collectRecordLenEntropies(benign); len(covRec) > 0 && len(benRec) > 0 {
+		m := analyzeSeparation("record_len_entropy_bits", covRec, benRec)
+		report.RecordLenEntropySeparation = &m
+	}
+
+	return report, nil
+}
+
+func collectIPDEntropies(flows []schema.FlowFeatures) []float64 {
+	var vals []float64
+	for _, f := range flows {
+		if f.IPDEntropyBits != nil {
+			vals = append(vals, *f.IPDEntropyBits)
+		}
+	}
+	return vals
+}
+
+func collectRecordLenEntropies(flows []schema.FlowFeatures) []float64 {
+	var vals []float64
+	for _, f := range flows {
+		if len(f.TLSRecordLengths) > 0 {
+			vals = append(vals, recordLengthEntropy(f.TLSRecordLengths))
+		}
+	}
+	return vals
+}
+
+func recordLengthEntropy(lengths []int) float64 {
+	if len(lengths) == 0 {
+		return 0
+	}
+	counts := make(map[int]int, len(lengths))
+	for _, l := range lengths {
+		counts[l]++
+	}
+	total := float64(len(lengths))
+	var h float64
+	for _, c := range counts {
+		p := float64(c) / total
+		h -= p * math.Log2(p)
+	}
+	if h == 0 {
+		return 0
+	}
+	return h
 }
 
 func analyzeJA4(covert, benign []schema.FlowFeatures) schema.JA4Summary {
@@ -271,6 +322,20 @@ func formatMarkdown(r schema.BenchReport) string {
 		a.CovertStats.Median, a.CovertStats.Min, a.CovertStats.Max,
 		a.BenignStats.Median, a.BenignStats.Min, a.BenignStats.Max,
 		a.ROCAUC, a.BestDirection, a.BestThreshold, a.BestTPR*100, a.BestFPR*100)
+
+	if e := r.IPDEntropySeparation; e != nil {
+		fmt.Fprintf(&sb, "| **IPD Entropy (bits)** | med %.3f (min %.3f, max %.3f) | med %.3f (min %.3f, max %.3f) | AUC %.3f; `%s %.3f` -> TPR %.1f%%, FPR %.1f%% |\n",
+			e.CovertStats.Median, e.CovertStats.Min, e.CovertStats.Max,
+			e.BenignStats.Median, e.BenignStats.Min, e.BenignStats.Max,
+			e.ROCAUC, e.BestDirection, e.BestThreshold, e.BestTPR*100, e.BestFPR*100)
+	}
+
+	if rl := r.RecordLenEntropySeparation; rl != nil {
+		fmt.Fprintf(&sb, "| **TLS Rec-Len Entropy (bits)** | med %.3f (min %.3f, max %.3f) | med %.3f (min %.3f, max %.3f) | AUC %.3f; `%s %.3f` -> TPR %.1f%%, FPR %.1f%% |\n",
+			rl.CovertStats.Median, rl.CovertStats.Min, rl.CovertStats.Max,
+			rl.BenignStats.Median, rl.BenignStats.Min, rl.BenignStats.Max,
+			rl.ROCAUC, rl.BestDirection, rl.BestThreshold, rl.BestTPR*100, rl.BestFPR*100)
+	}
 
 	if len(j.CovertFingerprints) > 0 {
 		sb.WriteString("\n### Covert JA4 Fingerprints\n\n")

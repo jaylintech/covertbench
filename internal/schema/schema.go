@@ -88,10 +88,12 @@ type SeparationMetric struct {
 
 // BenchReport is the structured JSON output produced by cmd/bench -json.
 type BenchReport struct {
-	SchemaVersion      string           `json:"schema_version"`
-	CovertFlowCount    int              `json:"covert_flow_count"`
-	BenignFlowCount    int              `json:"benign_flow_count"`
-	JA4Analysis        JA4Summary       `json:"ja4_analysis"`
-	DurationSeparation SeparationMetric `json:"duration_separation"`
-	AsymmetrySeparation SeparationMetric `json:"asymmetry_separation"`
+	SchemaVersion              string            `json:"schema_version"`
+	CovertFlowCount            int               `json:"covert_flow_count"`
+	BenignFlowCount            int               `json:"benign_flow_count"`
+	JA4Analysis                JA4Summary        `json:"ja4_analysis"`
+	DurationSeparation         SeparationMetric  `json:"duration_separation"`
+	AsymmetrySeparation        SeparationMetric  `json:"asymmetry_separation"`
+	IPDEntropySeparation       *SeparationMetric `json:"ipd_entropy_separation,omitempty"`
+	RecordLenEntropySeparation *SeparationMetric `json:"record_len_entropy_separation,omitempty"`
 }

@@ -9,15 +9,29 @@ import (
 	"os"
 	"path/filepath"
 
+	"covertbench/internal/pcaprec"
+	"covertbench/internal/schema"
 	"covertbench/internal/zeeklog"
 )
 
-func runProbe(logsDir, outPath string, stdout io.Writer) error {
+func runProbe(logsDir, pcapPath, outPath string, stdout io.Writer) error {
 	if logsDir == "" {
 		return fmt.Errorf("-logs is required")
 	}
 
-	features, err := zeeklog.ParseDir(logsDir)
+	var (
+		features []schema.FlowFeatures
+		err      error
+	)
+	if pcapPath == "" {
+		features, err = zeeklog.ParseDir(logsDir)
+	} else {
+		var records []zeeklog.FlowRecord
+		records, err = zeeklog.ParseDirWithMeta(logsDir)
+		if err == nil {
+			features, err = pcaprec.EnrichFlows(pcapPath, records)
+		}
+	}
 	if err != nil {
 		return err
 	}
@@ -46,12 +60,13 @@ func runProbe(logsDir, outPath string, stdout io.Writer) error {
 }
 
 func main() {
-	var logsDir, outPath string
+	var logsDir, pcapPath, outPath string
 	flag.StringVar(&logsDir, "logs", "", "directory containing Zeek conn.log and ssl.log")
+	flag.StringVar(&pcapPath, "pcap", "", "optional matching .pcap/.pcapng for Sprint 2 TLS record lengths and IPD entropy")
 	flag.StringVar(&outPath, "out", "", "optional output JSON file (writes to stdout if omitted)")
 	flag.Parse()
 
-	if err := runProbe(logsDir, outPath, os.Stdout); err != nil {
+	if err := runProbe(logsDir, pcapPath, outPath, os.Stdout); err != nil {
 		fmt.Fprintf(os.Stderr, "probe: %v\n", err)
 		os.Exit(1)
 	}
