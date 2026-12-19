@@ -39,6 +39,9 @@ Supports all `ch-tls` flags plus:
 - `-profile-logs`: matching Zeek logs directory sampled when `-shaper empirical` (client)
 - `-profile-ja4-prefix`: optional JA4 prefix filter for sampling a specific browser cohort
 - `-max-ipd`: cap on sampled IPD delay (default `250ms`; `0` = uncapped)
+- `-burst-size`: mean chunks per burst before an idle pause (`0` = disabled)
+- `-idle-min`: minimum pause between bursts when `-burst-size > 0`
+- `-idle-max`: maximum pause between bursts when `-burst-size > 0`
 
 ### `ch-quic`
 Supports all `ch-tls` flags over QUIC/UDP (`ALPN: h3`, TLS 1.3). Use `capture-docker -Channel ch-quic` (PowerShell) or `make capture-docker CHANNEL=ch-quic` (Linux) to automatically capture `udp port 443`.

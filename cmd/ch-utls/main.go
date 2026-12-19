@@ -54,6 +54,9 @@ type Config struct {
 	ProfileLogs      string
 	ProfileJA4Prefix string
 	MaxIPD           time.Duration
+	BurstSize        int
+	IdleMin          time.Duration
+	IdleMax          time.Duration
 	Bytes            int64
 	Chunk            int
 	Interval         time.Duration
@@ -416,13 +419,22 @@ func RunClient(ctx context.Context, cfg Config) (schema.RunManifest, error) {
 	}
 
 	tr := channel.Transport(&singleWriteTransport{conn: uconn})
+	manifestShaper := shaperMode
 	if shaperMode == "empirical" {
-		shaped, err := shape.NewShapedTransport(tr, shapeProfile, shape.Options{MaxIPD: cfg.MaxIPD})
+		shaped, err := shape.NewShapedTransport(tr, shapeProfile, shape.Options{
+			MaxIPD:    cfg.MaxIPD,
+			BurstSize: cfg.BurstSize,
+			IdleMin:   cfg.IdleMin,
+			IdleMax:   cfg.IdleMax,
+		})
 		if err != nil {
 			_ = tr.Close()
 			return schema.RunManifest{}, fmt.Errorf("init shaped transport: %w", err)
 		}
 		tr = shaped
+		if cfg.BurstSize > 0 && cfg.IdleMax > 0 {
+			manifestShaper = "empirical-burst"
+		}
 	}
 	defer func() { _ = tr.Close() }()
 
@@ -454,7 +466,7 @@ func RunClient(ctx context.Context, cfg Config) (schema.RunManifest, error) {
 		RunID:         runID,
 		TimestampUTC:  time.Now().UTC().Format(time.RFC3339),
 		Channel:       "ch-utls-" + profile,
-		Shaper:        shaperMode,
+		Shaper:        manifestShaper,
 		TrafficMode:   cfg.Mode,
 		PayloadBytes:  totalBytes,
 		DurationSec:   durationSec,
@@ -587,6 +599,9 @@ func parseFlags(args []string) (Config, error) {
 	fs.StringVar(&cfg.ProfileLogs, "profile-logs", "", "matching Zeek logs directory for empirical shaper")
 	fs.StringVar(&cfg.ProfileJA4Prefix, "profile-ja4-prefix", "", "optional JA4 prefix filter when sampling empirical profile")
 	fs.DurationVar(&cfg.MaxIPD, "max-ipd", 250*time.Millisecond, "cap on sampled IPD delay (0 = uncapped)")
+	fs.IntVar(&cfg.BurstSize, "burst-size", 0, "mean chunks per burst before an idle pause (0 = disabled)")
+	fs.DurationVar(&cfg.IdleMin, "idle-min", 0, "minimum pause between bursts when -burst-size > 0")
+	fs.DurationVar(&cfg.IdleMax, "idle-max", 0, "maximum pause between bursts when -burst-size > 0")
 	fs.Int64Var(&cfg.Bytes, "bytes", 5242880, "total payload bytes in exfil mode")
 	fs.IntVar(&cfg.Chunk, "chunk", 16384, "frame chunk size in exfil mode")
 	fs.DurationVar(&cfg.Interval, "interval", 2*time.Second, "beacon interval in beacon mode")

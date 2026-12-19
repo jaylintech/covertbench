@@ -266,3 +266,80 @@ func TestShapedTransportContextCancelDuringIPD(t *testing.T) {
 		t.Fatalf("expected context.DeadlineExceeded during IPD sleep, got %v", err)
 	}
 }
+
+func TestShapedTransportBurstIdleDelays(t *testing.T) {
+	cPipe, sPipe := newPipePair()
+	profile := Profile{
+		SchemaVersion: schema.SchemaVersion,
+		Source:        "burst-test",
+		RecordLengths: []int{277}, // 256B envelope -> 253B real payload
+		IPDMillis:     []int64{0},
+	}
+
+	if _, err := NewShapedTransport(cPipe, profile, Options{BurstSize: -1}); err == nil {
+		t.Fatal("expected error for negative BurstSize")
+	}
+	if _, err := NewShapedTransport(cPipe, profile, Options{BurstSize: 2, IdleMin: 50 * time.Millisecond, IdleMax: 10 * time.Millisecond}); err == nil {
+		t.Fatal("expected error when IdleMin > IdleMax")
+	}
+
+	client, err := NewShapedTransport(cPipe, profile, Options{
+		BurstSize: 2,
+		IdleMin:   15 * time.Millisecond,
+		IdleMax:   25 * time.Millisecond,
+		Seed:      99,
+	})
+	if err != nil {
+		t.Fatalf("NewShapedTransport client: %v", err)
+	}
+	defer func() { _ = client.Close() }()
+
+	server, err := NewShapedTransport(sPipe, DefaultServerProfile(), Options{Seed: 1})
+	if err != nil {
+		t.Fatalf("NewShapedTransport server: %v", err)
+	}
+	defer func() { _ = server.Close() }()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	// ~2000 bytes / 253B = 8 chunks -> at least 2 idle pauses across bursts of size [1..3].
+	payload := bytes.Repeat([]byte{0x42}, 2000)
+	start := time.Now()
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- client.Send(ctx, payload)
+	}()
+	got, err := server.Recv(ctx)
+	if err != nil {
+		t.Fatalf("server.Recv: %v", err)
+	}
+	if sendErr := <-errCh; sendErr != nil {
+		t.Fatalf("client.Send: %v", sendErr)
+	}
+	elapsed := time.Since(start)
+	if !bytes.Equal(got, payload) {
+		t.Fatalf("burst payload integrity mismatch")
+	}
+	if elapsed < 30*time.Millisecond {
+		t.Fatalf("expected burst idle pauses >= 30ms total, got %v", elapsed)
+	}
+
+	// Verify context cancellation interrupts an idle pause cleanly.
+	slowClient, err := NewShapedTransport(cPipe, profile, Options{
+		BurstSize: 1,
+		IdleMin:   2 * time.Second,
+		IdleMax:   3 * time.Second,
+		Seed:      2,
+	})
+	if err != nil {
+		t.Fatalf("NewShapedTransport slowClient: %v", err)
+	}
+	defer func() { _ = slowClient.Close() }()
+
+	cancelCtx, cancel2 := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel2()
+	if err := slowClient.Send(cancelCtx, []byte("x")); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected context.DeadlineExceeded during idle pause, got %v", err)
+	}
+}

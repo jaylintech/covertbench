@@ -263,4 +263,48 @@ func TestUTLSEmpiricalShapedExfilAndBeacon(t *testing.T) {
 			t.Fatalf("unexpected shaped beacon manifest: %+v", manifest)
 		}
 	})
+
+	t.Run("shaped-burst-exfil", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+
+		addr, wait, err := StartServer(ctx, Config{
+			Role:       "server",
+			Addr:       "127.0.0.1:0",
+			Mode:       "exfil",
+			Shaper:     "empirical",
+			ChaffRatio: 2.5,
+			Once:       true,
+		})
+		if err != nil {
+			t.Fatalf("StartServer: %v", err)
+		}
+
+		const wantBytes = int64(4096)
+		manifest, err := RunClient(ctx, Config{
+			Role:        "client",
+			Addr:        addr,
+			Mode:        "exfil",
+			Profile:     "firefox",
+			Shaper:      "empirical",
+			SampleMode:  "single-flow",
+			ProfilePcap: pcapPath,
+			ProfileLogs: logsDir,
+			MaxIPD:      5 * time.Millisecond,
+			BurstSize:   4,
+			IdleMin:     10 * time.Millisecond,
+			IdleMax:     20 * time.Millisecond,
+			Bytes:       wantBytes,
+			Chunk:       2048,
+		})
+		if err != nil {
+			t.Fatalf("RunClient shaped burst exfil: %v", err)
+		}
+		if err := wait(); err != nil {
+			t.Fatalf("server wait: %v", err)
+		}
+		if manifest.Shaper != "empirical-burst" || manifest.PayloadBytes != wantBytes {
+			t.Fatalf("unexpected burst exfil manifest: %+v", manifest)
+		}
+	})
 }

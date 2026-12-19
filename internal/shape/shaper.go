@@ -30,6 +30,9 @@ type Options struct {
 	MaxIPD               time.Duration
 	Seed                 int64
 	DownstreamChaffRatio float64
+	BurstSize            int
+	IdleMin              time.Duration
+	IdleMax              time.Duration
 }
 
 type recvItem struct {
@@ -45,6 +48,10 @@ type ShapedTransport struct {
 	profile              Profile
 	maxIPD               time.Duration
 	downstreamChaffRatio float64
+	burstSize            int
+	idleMin              time.Duration
+	idleMax              time.Duration
+	burstRemaining       int
 
 	sendMu sync.Mutex
 	rngMu  sync.Mutex
@@ -65,6 +72,15 @@ func NewShapedTransport(inner channel.Transport, profile Profile, opts Options) 
 	if len(profile.RecordLengths) == 0 {
 		return nil, fmt.Errorf("shape profile requires at least one record length")
 	}
+	if opts.BurstSize < 0 {
+		return nil, fmt.Errorf("burst size must be >= 0, got %d", opts.BurstSize)
+	}
+	if opts.IdleMin < 0 || opts.IdleMax < 0 {
+		return nil, fmt.Errorf("idle durations must be >= 0")
+	}
+	if opts.IdleMax > 0 && opts.IdleMin > opts.IdleMax {
+		return nil, fmt.Errorf("idle min %v exceeds idle max %v", opts.IdleMin, opts.IdleMax)
+	}
 
 	seed := opts.Seed
 	if seed == 0 {
@@ -78,6 +94,9 @@ func NewShapedTransport(inner channel.Transport, profile Profile, opts Options) 
 		profile:              profile,
 		maxIPD:               opts.MaxIPD,
 		downstreamChaffRatio: opts.DownstreamChaffRatio,
+		burstSize:            opts.BurstSize,
+		idleMin:              opts.IdleMin,
+		idleMax:              opts.IdleMax,
 		rng:                  mathrand.New(src),
 		cancel:               cancel,
 		msgCh:                make(chan recvItem, 32),
@@ -203,7 +222,7 @@ func (s *ShapedTransport) Send(ctx context.Context, payload []byte) error {
 		if err != nil {
 			return err
 		}
-		return s.sleepSampledIPD(ctx)
+		return s.sleepAfterChunk(ctx)
 	}
 
 	for offset := 0; offset < len(payload); {
@@ -237,7 +256,7 @@ func (s *ShapedTransport) Send(ctx context.Context, payload []byte) error {
 		}
 		offset += realLen
 
-		if err := s.sleepSampledIPD(ctx); err != nil {
+		if err := s.sleepAfterChunk(ctx); err != nil {
 			return err
 		}
 	}
@@ -290,6 +309,56 @@ func (s *ShapedTransport) sampleChaffLen() int {
 	n := minChaffFrame + s.rng.IntN(maxChaffFrame-minChaffFrame+1)
 	s.rngMu.Unlock()
 	return n
+}
+
+func (s *ShapedTransport) nextBurstLenLocked() int {
+	low := s.burstSize / 2
+	if low < 1 {
+		low = 1
+	}
+	high := s.burstSize + s.burstSize/2
+	if high < low {
+		high = low
+	}
+	return low + s.rng.IntN(high-low+1)
+}
+
+func (s *ShapedTransport) sleepAfterChunk(ctx context.Context) error {
+	if s.burstSize <= 0 || s.idleMax <= 0 {
+		return s.sleepSampledIPD(ctx)
+	}
+
+	s.rngMu.Lock()
+	if s.burstRemaining <= 0 {
+		s.burstRemaining = s.nextBurstLenLocked()
+	}
+	s.burstRemaining--
+	isIdle := s.burstRemaining <= 0
+	var idleDur time.Duration
+	if isIdle {
+		span := s.idleMax - s.idleMin
+		if span > 0 {
+			idleDur = s.idleMin + time.Duration(s.rng.Int64N(int64(span)+1))
+		} else {
+			idleDur = s.idleMin
+		}
+	}
+	s.rngMu.Unlock()
+
+	if !isIdle {
+		return s.sleepSampledIPD(ctx)
+	}
+	if idleDur <= 0 {
+		return ctx.Err()
+	}
+	timer := time.NewTimer(idleDur)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }
 
 func (s *ShapedTransport) sleepSampledIPD(ctx context.Context) error {
