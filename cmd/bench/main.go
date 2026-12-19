@@ -357,23 +357,26 @@ type benchOptions struct {
 	BenignPath string
 	MatchJA4   bool
 	JA4Prefix  string
+	MinRecords int
 	AsJSON     bool
 }
 
-func filterBenignCohort(covert, benign []schema.FlowFeatures, matchJA4 bool, ja4Prefix string) ([]schema.FlowFeatures, string, error) {
+func filterBenignCohort(covert, benign []schema.FlowFeatures, matchJA4 bool, ja4Prefix string, minRecords int) ([]schema.FlowFeatures, string, error) {
 	if matchJA4 && ja4Prefix != "" {
 		return nil, "", fmt.Errorf("-match-ja4 and -ja4-prefix are mutually exclusive")
 	}
-	if !matchJA4 && ja4Prefix == "" {
+	if minRecords < 0 {
+		return nil, "", fmt.Errorf("-min-records must be >= 0, got %d", minRecords)
+	}
+	if !matchJA4 && ja4Prefix == "" && minRecords == 0 {
 		return benign, "", nil
 	}
 
-	var (
-		filtered []schema.FlowFeatures
-		label    string
-	)
+	filtered := benign
+	var labels []string
+
 	if matchJA4 {
-		label = "match-ja4"
+		labels = append(labels, "match-ja4")
 		wanted := make(map[string]struct{})
 		for _, f := range covert {
 			if f.JA4 != "" {
@@ -383,20 +386,36 @@ func filterBenignCohort(covert, benign []schema.FlowFeatures, matchJA4 bool, ja4
 		if len(wanted) == 0 {
 			return nil, "", fmt.Errorf("-match-ja4: covert dataset has no flows with non-empty JA4")
 		}
-		for _, f := range benign {
+		var next []schema.FlowFeatures
+		for _, f := range filtered {
 			if _, ok := wanted[f.JA4]; ok {
-				filtered = append(filtered, f)
+				next = append(next, f)
 			}
 		}
-	} else {
-		label = "ja4-prefix:" + ja4Prefix
-		for _, f := range benign {
+		filtered = next
+	} else if ja4Prefix != "" {
+		labels = append(labels, "ja4-prefix:"+ja4Prefix)
+		var next []schema.FlowFeatures
+		for _, f := range filtered {
 			if strings.HasPrefix(f.JA4, ja4Prefix) {
-				filtered = append(filtered, f)
+				next = append(next, f)
 			}
 		}
+		filtered = next
 	}
 
+	if minRecords > 0 {
+		labels = append(labels, fmt.Sprintf("min-records:%d", minRecords))
+		var next []schema.FlowFeatures
+		for _, f := range filtered {
+			if len(f.TLSRecordLengths) >= minRecords {
+				next = append(next, f)
+			}
+		}
+		filtered = next
+	}
+
+	label := strings.Join(labels, ", ")
 	if len(filtered) == 0 {
 		return nil, "", fmt.Errorf("cohort filter %q matched 0 benign flows", label)
 	}
@@ -417,7 +436,7 @@ func runBench(opts benchOptions, stdout io.Writer) error {
 		return err
 	}
 
-	benign, cohortLabel, err := filterBenignCohort(covert, benign, opts.MatchJA4, opts.JA4Prefix)
+	benign, cohortLabel, err := filterBenignCohort(covert, benign, opts.MatchJA4, opts.JA4Prefix, opts.MinRecords)
 	if err != nil {
 		return err
 	}
@@ -448,6 +467,7 @@ func main() {
 	flag.StringVar(&opts.BenignPath, "benign", "", "path to benign FlowFeatures JSON file")
 	flag.BoolVar(&opts.MatchJA4, "match-ja4", false, "filter benign dataset to flows matching any JA4 in the covert dataset")
 	flag.StringVar(&opts.JA4Prefix, "ja4-prefix", "", "filter benign dataset to flows whose JA4 starts with this prefix")
+	flag.IntVar(&opts.MinRecords, "min-records", 0, "filter benign dataset to flows with at least N extracted TLS records")
 	flag.BoolVar(&opts.AsJSON, "json", false, "emit BenchReport JSON instead of Markdown")
 	flag.Parse()
 

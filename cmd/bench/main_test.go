@@ -243,3 +243,85 @@ func TestBenchCohortFiltering(t *testing.T) {
 		t.Fatal("expected error when both -match-ja4 and -ja4-prefix are set")
 	}
 }
+
+func TestBenchMinRecordsFilter(t *testing.T) {
+	tmp := t.TempDir()
+	covertJSON := filepath.Join(tmp, "covert-minrec.json")
+	benignJSON := filepath.Join(tmp, "benign-minrec.json")
+
+	writeJSON := func(path string, v any) {
+		raw, err := json.MarshalIndent(v, "", "  ")
+		if err != nil {
+			t.Fatalf("marshal: %v", err)
+		}
+		if err := os.WriteFile(path, raw, 0o644); err != nil {
+			t.Fatalf("write %s: %v", path, err)
+		}
+	}
+
+	covert := []schema.FlowFeatures{
+		{
+			SchemaVersion:    schema.SchemaVersion,
+			UID:              "CCovFF",
+			DurationSec:      10.0,
+			JA4:              "t13d1517h2_8daaf6152771_3cbfd9057e0d",
+			TLSRecordLengths: []int{53, 120, 240, 360, 480, 120, 240, 360, 480, 120},
+		},
+	}
+	benign := []schema.FlowFeatures{
+		{
+			SchemaVersion:    schema.SchemaVersion,
+			UID:              "CBenShort",
+			DurationSec:      1.0,
+			JA4:              "t13d1517h2_8daaf6152771_3cbfd9057e0d",
+			TLSRecordLengths: []int{53, 120, 19},
+		},
+		{
+			SchemaVersion:    schema.SchemaVersion,
+			UID:              "CBenLongMatch",
+			DurationSec:      12.0,
+			JA4:              "t13d1517h2_8daaf6152771_3cbfd9057e0d",
+			TLSRecordLengths: []int{53, 120, 240, 360, 480, 120, 240, 360, 480, 120},
+		},
+		{
+			SchemaVersion:    schema.SchemaVersion,
+			UID:              "CBenLongOther",
+			DurationSec:      15.0,
+			JA4:              "t13d1512h2_8daaf6152771_882d495ac381",
+			TLSRecordLengths: []int{53, 100, 200, 300, 400, 500, 600, 700, 800, 900},
+		},
+	}
+	writeJSON(covertJSON, covert)
+	writeJSON(benignJSON, benign)
+
+	var minOnlyOut bytes.Buffer
+	if err := runBench(benchOptions{CovertPath: covertJSON, BenignPath: benignJSON, MinRecords: 10, AsJSON: true}, &minOnlyOut); err != nil {
+		t.Fatalf("runBench -min-records: %v", err)
+	}
+	var minOnlyReport schema.BenchReport
+	if err := json.Unmarshal(minOnlyOut.Bytes(), &minOnlyReport); err != nil {
+		t.Fatalf("unmarshal minOnlyReport: %v", err)
+	}
+	if minOnlyReport.CohortFilter != "min-records:10" || minOnlyReport.BenignFlowCount != 2 {
+		t.Fatalf("unexpected min-records report: filter=%q count=%d", minOnlyReport.CohortFilter, minOnlyReport.BenignFlowCount)
+	}
+
+	var comboOut bytes.Buffer
+	if err := runBench(benchOptions{CovertPath: covertJSON, BenignPath: benignJSON, MatchJA4: true, MinRecords: 10, AsJSON: true}, &comboOut); err != nil {
+		t.Fatalf("runBench -match-ja4 -min-records: %v", err)
+	}
+	var comboReport schema.BenchReport
+	if err := json.Unmarshal(comboOut.Bytes(), &comboReport); err != nil {
+		t.Fatalf("unmarshal comboReport: %v", err)
+	}
+	if comboReport.CohortFilter != "match-ja4, min-records:10" || comboReport.BenignFlowCount != 1 {
+		t.Fatalf("unexpected combo report: filter=%q count=%d", comboReport.CohortFilter, comboReport.BenignFlowCount)
+	}
+
+	if err := runBench(benchOptions{CovertPath: covertJSON, BenignPath: benignJSON, MinRecords: 50}, &comboOut); err == nil {
+		t.Fatal("expected error when -min-records matches 0 benign flows")
+	}
+	if err := runBench(benchOptions{CovertPath: covertJSON, BenignPath: benignJSON, MinRecords: -1}, &comboOut); err == nil {
+		t.Fatal("expected error when -min-records < 0")
+	}
+}

@@ -49,6 +49,7 @@ Supports all `ch-tls` flags plus:
 - `-benign`: path to benign `FlowFeatures` JSON file (required)
 - `-match-ja4`: filter benign dataset to flows matching any non-empty JA4 in the covert dataset
 - `-ja4-prefix`: filter benign dataset to flows whose JA4 starts with this prefix
+- `-min-records`: filter benign dataset to flows with at least `N` extracted TLS records (avoids comparing long tunnels against 1–4 record handshakes)
 - `-json`: emit `BenchReport` JSON instead of Markdown summary
 
 ## Quickstart: Windows (PowerShell + Docker Desktop)
