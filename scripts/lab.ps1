@@ -5,7 +5,7 @@ param(
 
     [string]$Pcap = "captures/run01/traffic.pcap",
     [string]$OutDir = "captures/run01/logs",
-    [ValidateSet("ch-tls", "ch-utls")]
+    [ValidateSet("ch-tls", "ch-utls", "ch-quic")]
     [string]$Channel = "ch-tls",
     [ValidateSet("firefox", "firefox120", "chrome", "randomized")]
     [string]$Profile = "firefox",
@@ -54,9 +54,10 @@ try {
             New-Item -ItemType Directory -Force -Path (Join-Path $RepoRoot "bin") | Out-Null
             Invoke-Checked "go" @("build", "-o", "bin/ch-tls.exe", "./cmd/ch-tls")
             Invoke-Checked "go" @("build", "-o", "bin/ch-utls.exe", "./cmd/ch-utls")
+            Invoke-Checked "go" @("build", "-o", "bin/ch-quic.exe", "./cmd/ch-quic")
             Invoke-Checked "go" @("build", "-o", "bin/probe.exe", "./cmd/probe")
             Invoke-Checked "go" @("build", "-o", "bin/bench.exe", "./cmd/bench")
-            Write-Host "Built bin/ch-tls.exe, bin/ch-utls.exe, bin/probe.exe, bin/bench.exe"
+            Write-Host "Built bin/ch-tls.exe, bin/ch-utls.exe, bin/ch-quic.exe, bin/probe.exe, bin/bench.exe"
         }
 
         "test" {
@@ -152,6 +153,7 @@ try {
                 ) + $ExtraServerArgs
                 Invoke-Checked "docker" $srvArgs
 
+                $bpf = if ($Channel -eq "ch-quic") { "udp port 443" } else { "tcp port 443" }
                 Invoke-Checked "docker" @(
                     "run", "-d",
                     "--name", $capName,
@@ -160,7 +162,7 @@ try {
                     "--cap-add", "NET_ADMIN",
                     "-v", "${capDir}:/cap",
                     $ZeekImage,
-                    "tcpdump", "-i", "eth0", "-s", "0", "-U", "-w", "/cap/traffic.pcap", "tcp port 443"
+                    "tcpdump", "-i", "eth0", "-s", "0", "-U", "-w", "/cap/traffic.pcap", $bpf
                 )
 
                 Start-Sleep -Seconds 1

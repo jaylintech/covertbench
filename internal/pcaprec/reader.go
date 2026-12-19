@@ -44,12 +44,13 @@ type packetReader interface {
 	ReadPacketData() ([]byte, gopacket.CaptureInfo, error)
 }
 
-// EnrichFlows reads pcapPath (.pcap or .pcapng) using pure-Go pcapgo, collects client->server TCP payloads
-// and data-packet timestamps for matching Zeek TCP records, and populates Sprint 2 FlowFeatures fields.
+// EnrichFlows reads pcapPath (.pcap or .pcapng) using pure-Go pcapgo, collects client->server payloads
+// and data-packet timestamps for matching Zeek TCP and UDP flows, and populates Sprint 2 FlowFeatures fields.
 func EnrichFlows(pcapPath string, records []zeeklog.FlowRecord) ([]schema.FlowFeatures, error) {
-	streams := make(map[FlowKey]*streamData, len(records))
+	tcpStreams := make(map[FlowKey]*streamData, len(records))
+	udpStreams := make(map[FlowKey]*streamData)
 	for _, rec := range records {
-		if rec.Features.Proto != "tcp" || rec.OrigP <= 0 {
+		if rec.OrigP <= 0 {
 			continue
 		}
 		key := FlowKey{
@@ -58,13 +59,20 @@ func EnrichFlows(pcapPath string, records []zeeklog.FlowRecord) ([]schema.FlowFe
 			RespH: rec.Features.RespH,
 			RespP: rec.Features.RespP,
 		}
-		if _, exists := streams[key]; !exists {
-			streams[key] = &streamData{seen: make(map[seenSeg]struct{})}
+		switch rec.Features.Proto {
+		case "tcp":
+			if _, exists := tcpStreams[key]; !exists {
+				tcpStreams[key] = &streamData{seen: make(map[seenSeg]struct{})}
+			}
+		case "udp":
+			if _, exists := udpStreams[key]; !exists {
+				udpStreams[key] = &streamData{}
+			}
 		}
 	}
 
-	if len(streams) > 0 {
-		if err := scanCapture(pcapPath, streams); err != nil {
+	if len(tcpStreams) > 0 || len(udpStreams) > 0 {
+		if err := scanCapture(pcapPath, tcpStreams, udpStreams); err != nil {
 			return nil, err
 		}
 	}
@@ -72,20 +80,30 @@ func EnrichFlows(pcapPath string, records []zeeklog.FlowRecord) ([]schema.FlowFe
 	out := make([]schema.FlowFeatures, 0, len(records))
 	for _, rec := range records {
 		feat := rec.Features
-		if feat.Proto == "tcp" && rec.OrigP > 0 {
+		if rec.OrigP > 0 {
 			key := FlowKey{
 				OrigH: feat.OrigH,
 				OrigP: rec.OrigP,
 				RespH: feat.RespH,
 				RespP: feat.RespP,
 			}
-			if s, ok := streams[key]; ok {
-				if lens := ExtractTLSRecordLengths(s.origPayload); len(lens) > 0 {
-					feat.TLSRecordLengths = lens
+			switch feat.Proto {
+			case "tcp":
+				if s, ok := tcpStreams[key]; ok {
+					if lens := ExtractTLSRecordLengths(s.origPayload); len(lens) > 0 {
+						feat.TLSRecordLengths = lens
+					}
+					if h, ok := IPDShannonEntropy(s.origDataTimes); ok {
+						val := h
+						feat.IPDEntropyBits = &val
+					}
 				}
-				if h, ok := IPDShannonEntropy(s.origDataTimes); ok {
-					val := h
-					feat.IPDEntropyBits = &val
+			case "udp":
+				if s, ok := udpStreams[key]; ok {
+					if h, ok := IPDShannonEntropy(s.origDataTimes); ok {
+						val := h
+						feat.IPDEntropyBits = &val
+					}
 				}
 			}
 		}
@@ -138,7 +156,7 @@ func ExtractFlowSamples(pcapPath string, records []zeeklog.FlowRecord, ja4Prefix
 	if len(streams) == 0 {
 		return nil, fmt.Errorf("no matching TCP flows found for prefix %q", ja4Prefix)
 	}
-	if err := scanCapture(pcapPath, streams); err != nil {
+	if err := scanCapture(pcapPath, streams, nil); err != nil {
 		return nil, err
 	}
 
@@ -182,7 +200,7 @@ func ExtractEmpiricalProfile(pcapPath string, records []zeeklog.FlowRecord, ja4P
 	return recordLengths, ipds, nil
 }
 
-func scanCapture(pcapPath string, streams map[FlowKey]*streamData) error {
+func scanCapture(pcapPath string, tcpStreams, udpStreams map[FlowKey]*streamData) error {
 	f, err := os.Open(pcapPath)
 	if err != nil {
 		return fmt.Errorf("open pcap %s: %w", pcapPath, err)
@@ -228,33 +246,53 @@ func scanCapture(pcapPath string, streams map[FlowKey]*streamData) error {
 		if !ok {
 			continue
 		}
-		tcpLayer := pkt.Layer(layers.LayerTypeTCP)
-		if tcpLayer == nil {
-			continue
-		}
-		tcp, _ := tcpLayer.(*layers.TCP)
-		if tcp == nil || len(tcp.Payload) == 0 {
+		if tcpLayer := pkt.Layer(layers.LayerTypeTCP); tcpLayer != nil {
+			if len(tcpStreams) == 0 {
+				continue
+			}
+			tcp, _ := tcpLayer.(*layers.TCP)
+			if tcp == nil || len(tcp.Payload) == 0 {
+				continue
+			}
+
+			key := FlowKey{
+				OrigH: srcIP,
+				OrigP: int(tcp.SrcPort),
+				RespH: dstIP,
+				RespP: int(tcp.DstPort),
+			}
+			s, tracked := tcpStreams[key]
+			if !tracked {
+				continue
+			}
+
+			seg := seenSeg{seq: tcp.Seq, length: len(tcp.Payload)}
+			if _, dup := s.seen[seg]; dup {
+				continue
+			}
+			s.seen[seg] = struct{}{}
+			s.origPayload = append(s.origPayload, tcp.Payload...)
+			s.origDataTimes = append(s.origDataTimes, ci.Timestamp)
 			continue
 		}
 
-		key := FlowKey{
-			OrigH: srcIP,
-			OrigP: int(tcp.SrcPort),
-			RespH: dstIP,
-			RespP: int(tcp.DstPort),
+		if len(udpStreams) > 0 {
+			if udpLayer := pkt.Layer(layers.LayerTypeUDP); udpLayer != nil {
+				udp, _ := udpLayer.(*layers.UDP)
+				if udp == nil || len(udp.Payload) == 0 {
+					continue
+				}
+				key := FlowKey{
+					OrigH: srcIP,
+					OrigP: int(udp.SrcPort),
+					RespH: dstIP,
+					RespP: int(udp.DstPort),
+				}
+				if s, tracked := udpStreams[key]; tracked {
+					s.origDataTimes = append(s.origDataTimes, ci.Timestamp)
+				}
+			}
 		}
-		s, tracked := streams[key]
-		if !tracked {
-			continue
-		}
-
-		seg := seenSeg{seq: tcp.Seq, length: len(tcp.Payload)}
-		if _, dup := s.seen[seg]; dup {
-			continue
-		}
-		s.seen[seg] = struct{}{}
-		s.origPayload = append(s.origPayload, tcp.Payload...)
-		s.origDataTimes = append(s.origDataTimes, ci.Timestamp)
 	}
 	return nil
 }

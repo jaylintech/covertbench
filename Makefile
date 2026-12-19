@@ -18,6 +18,7 @@ build:
 	mkdir -p bin
 	go build -o bin/ch-tls ./cmd/ch-tls
 	go build -o bin/ch-utls ./cmd/ch-utls
+	go build -o bin/ch-quic ./cmd/ch-quic
 	go build -o bin/probe ./cmd/probe
 	go build -o bin/bench ./cmd/bench
 
@@ -62,6 +63,8 @@ capture-docker:
 	CAP="covertbench-cap-$(RUN)"; \
 	PROFILE_ARG=""; \
 	if [ "$(CHANNEL)" = "ch-utls" ]; then PROFILE_ARG="-profile $(PROFILE)"; fi; \
+	BPF="tcp port 443"; \
+	if [ "$(CHANNEL)" = "ch-quic" ]; then BPF="udp port 443"; fi; \
 	cleanup() { \
 		docker rm -f "$$CAP" "$$SRV" >/dev/null 2>&1 || true; \
 		docker network rm "$$NET" >/dev/null 2>&1 || true; \
@@ -73,7 +76,7 @@ capture-docker:
 		/bin-host/$(CHANNEL)-linux -role server -addr 0.0.0.0:443 -mode $(MODE) -once $(EXTRA_SERVER_ARGS) >/dev/null; \
 	docker run -d --name "$$CAP" --network "container:$$SRV" --cap-add NET_RAW --cap-add NET_ADMIN \
 		-v "$(CURDIR)/captures/$(RUN):/cap" $(ZEEK_IMAGE) \
-		tcpdump -i eth0 -s 0 -U -w /cap/traffic.pcap "tcp port 443" >/dev/null; \
+		tcpdump -i eth0 -s 0 -U -w /cap/traffic.pcap "$$BPF" >/dev/null; \
 	sleep 1; \
 	docker run --rm --network "$$NET" \
 		-v "$(CURDIR)/bin:/bin-host:ro" -v "$(CURDIR)/captures:/captures-ro:ro" -v "$(CURDIR)/captures/$(RUN):/cap" $(ZEEK_IMAGE) \
