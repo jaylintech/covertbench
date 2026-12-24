@@ -73,10 +73,10 @@ capture-docker:
 	docker network create --driver bridge --internal "$$NET" >/dev/null; \
 	docker run -d --name "$$SRV" --network "$$NET" --network-alias covert-srv \
 		-v "$(CURDIR)/bin:/bin-host:ro" $(ZEEK_IMAGE) \
-		/bin-host/$(CHANNEL)-linux -role server -addr 0.0.0.0:443 -mode $(MODE) -once $(EXTRA_SERVER_ARGS) >/dev/null; \
+		sh -c '"$$@"; rc=$$?; sleep 2; exit $$rc' _ /bin-host/$(CHANNEL)-linux -role server -addr 0.0.0.0:443 -mode $(MODE) -once $(EXTRA_SERVER_ARGS) >/dev/null; \
 	docker run -d --name "$$CAP" --network "container:$$SRV" --cap-add NET_RAW --cap-add NET_ADMIN \
 		-v "$(CURDIR)/captures/$(RUN):/cap" $(ZEEK_IMAGE) \
-		tcpdump -i eth0 -s 0 -U -w /cap/traffic.pcap "$$BPF" >/dev/null; \
+		tcpdump -i eth0 -s 0 --immediate-mode -U -w /cap/traffic.pcap "$$BPF" >/dev/null; \
 	sleep 1; \
 	docker run --rm --network "$$NET" \
 		-v "$(CURDIR)/bin:/bin-host:ro" -v "$(CURDIR)/captures:/captures-ro:ro" -v "$(CURDIR)/captures/$(RUN):/cap" $(ZEEK_IMAGE) \

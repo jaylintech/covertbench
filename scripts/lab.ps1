@@ -145,6 +145,7 @@ try {
                     "--network-alias", "covert-srv",
                     "-v", "${binDir}:/bin-host:ro",
                     $ZeekImage,
+                    "sh", "-c", '$@; rc=$?; sleep 2; exit $rc', "_",
                     "/bin-host/$Channel-linux",
                     "-role", "server",
                     "-addr", "0.0.0.0:443",
@@ -162,7 +163,7 @@ try {
                     "--cap-add", "NET_ADMIN",
                     "-v", "${capDir}:/cap",
                     $ZeekImage,
-                    "tcpdump", "-i", "eth0", "-s", "0", "-U", "-w", "/cap/traffic.pcap", $bpf
+                    "tcpdump", "-i", "eth0", "-s", "0", "--immediate-mode", "-U", "-w", "/cap/traffic.pcap", $bpf
                 )
 
                 Start-Sleep -Seconds 1
