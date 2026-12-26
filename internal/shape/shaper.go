@@ -28,6 +28,8 @@ const (
 // Options configures Empirical traffic shaping behavior.
 type Options struct {
 	MaxIPD               time.Duration
+	MinIPD               time.Duration
+	FixedChunkBytes      int
 	Seed                 int64
 	DownstreamChaffRatio float64
 	BurstSize            int
@@ -47,6 +49,8 @@ type ShapedTransport struct {
 	inner                channel.Transport
 	profile              Profile
 	maxIPD               time.Duration
+	minIPD               time.Duration
+	fixedChunkBytes      int
 	downstreamChaffRatio float64
 	burstSize            int
 	idleMin              time.Duration
@@ -69,8 +73,17 @@ func NewShapedTransport(inner channel.Transport, profile Profile, opts Options) 
 	if inner == nil {
 		return nil, fmt.Errorf("inner transport cannot be nil")
 	}
-	if len(profile.RecordLengths) == 0 {
+	if len(profile.RecordLengths) == 0 && opts.FixedChunkBytes == 0 {
 		return nil, fmt.Errorf("shape profile requires at least one record length")
+	}
+	if opts.FixedChunkBytes < 0 {
+		return nil, fmt.Errorf("fixed chunk bytes must be >= 0, got %d", opts.FixedChunkBytes)
+	}
+	if opts.MinIPD < 0 {
+		return nil, fmt.Errorf("min IPD must be >= 0, got %v", opts.MinIPD)
+	}
+	if opts.MaxIPD > 0 && opts.MinIPD > opts.MaxIPD {
+		return nil, fmt.Errorf("min IPD %v exceeds max IPD %v", opts.MinIPD, opts.MaxIPD)
 	}
 	if opts.BurstSize < 0 {
 		return nil, fmt.Errorf("burst size must be >= 0, got %d", opts.BurstSize)
@@ -93,6 +106,8 @@ func NewShapedTransport(inner channel.Transport, profile Profile, opts Options) 
 		inner:                inner,
 		profile:              profile,
 		maxIPD:               opts.MaxIPD,
+		minIPD:               opts.MinIPD,
+		fixedChunkBytes:      opts.FixedChunkBytes,
 		downstreamChaffRatio: opts.DownstreamChaffRatio,
 		burstSize:            opts.BurstSize,
 		idleMin:              opts.IdleMin,
@@ -289,6 +304,17 @@ func (s *ShapedTransport) Close() error {
 var _ channel.Transport = (*ShapedTransport)(nil)
 
 func (s *ShapedTransport) sampleEnvelopeLen(minLen int) int {
+	if s.fixedChunkBytes > 0 {
+		target := s.fixedChunkBytes
+		if target < minLen {
+			target = minLen
+		}
+		if target > maxChunkEnvelope {
+			target = maxChunkEnvelope
+		}
+		return target
+	}
+
 	s.rngMu.Lock()
 	idx := s.rng.IntN(len(s.profile.RecordLengths))
 	sampledOuter := s.profile.RecordLengths[idx]
@@ -362,18 +388,19 @@ func (s *ShapedTransport) sleepAfterChunk(ctx context.Context) error {
 }
 
 func (s *ShapedTransport) sleepSampledIPD(ctx context.Context) error {
-	if len(s.profile.IPDMillis) == 0 {
-		return nil
+	var d time.Duration
+	if len(s.profile.IPDMillis) > 0 {
+		s.rngMu.Lock()
+		idx := s.rng.IntN(len(s.profile.IPDMillis))
+		ms := s.profile.IPDMillis[idx]
+		s.rngMu.Unlock()
+		if ms > 0 {
+			d = time.Duration(ms) * time.Millisecond
+		}
 	}
-	s.rngMu.Lock()
-	idx := s.rng.IntN(len(s.profile.IPDMillis))
-	ms := s.profile.IPDMillis[idx]
-	s.rngMu.Unlock()
-
-	if ms <= 0 {
-		return ctx.Err()
+	if s.minIPD > 0 && d < s.minIPD {
+		d = s.minIPD
 	}
-	d := time.Duration(ms) * time.Millisecond
 	if s.maxIPD > 0 && d > s.maxIPD {
 		d = s.maxIPD
 	}

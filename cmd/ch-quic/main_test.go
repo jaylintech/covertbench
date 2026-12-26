@@ -221,3 +221,54 @@ func TestQUICShapedExfilIntegration(t *testing.T) {
 		t.Fatalf("unexpected bytes/bps: %+v", manifest)
 	}
 }
+
+func TestQUICFixedChunkShapingIntegration(t *testing.T) {
+	pcapPath, logsDir := writeSyntheticUDPProfile(t, t.TempDir())
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	addr, wait, err := StartServer(ctx, Config{
+		Role:       "server",
+		Addr:       "127.0.0.1:0",
+		Mode:       "exfil",
+		Shaper:     "empirical",
+		ChaffRatio: 8.0,
+		Once:       true,
+	})
+	if err != nil {
+		t.Fatalf("StartServer: %v", err)
+	}
+
+	const wantBytes = int64(8192)
+	manifest, err := RunClient(ctx, Config{
+		Role:             "client",
+		Addr:             addr,
+		Mode:             "exfil",
+		Shaper:           "empirical",
+		SampleMode:       "single-flow",
+		ProfilePcap:      pcapPath,
+		ProfileLogs:      logsDir,
+		ProfileJA4Prefix: "q13d0315h3_55b375c5d22e",
+		FixedChunk:       1100,
+		MinIPD:           2 * time.Millisecond,
+		MaxIPD:           10 * time.Millisecond,
+		Bytes:            wantBytes,
+		Chunk:            1024,
+		SNI:              "covertbench.local",
+		Notes:            "fixed-chunk quic integration test",
+	})
+	if err != nil {
+		t.Fatalf("RunClient fixed-chunk exfil: %v", err)
+	}
+	if err := wait(); err != nil {
+		t.Fatalf("server wait: %v", err)
+	}
+
+	if manifest.Channel != "ch-quic" || manifest.Shaper != "empirical-fixed" || manifest.TrafficMode != "exfil" {
+		t.Fatalf("unexpected manifest fields: %+v", manifest)
+	}
+	if manifest.PayloadBytes != wantBytes || manifest.EffectiveBPS <= 0 {
+		t.Fatalf("unexpected bytes/bps: %+v", manifest)
+	}
+}

@@ -52,6 +52,8 @@ type Config struct {
 	ProfileLogs      string
 	ProfileJA4Prefix string
 	MaxIPD           time.Duration
+	MinIPD           time.Duration
+	FixedChunk       int
 	BurstSize        int
 	IdleMin          time.Duration
 	IdleMax          time.Duration
@@ -397,17 +399,25 @@ func RunClient(ctx context.Context, cfg Config) (schema.RunManifest, error) {
 	manifestShaper := shaperMode
 	if shaperMode == "empirical" {
 		shaped, err := shape.NewShapedTransport(tr, shapeProfile, shape.Options{
-			MaxIPD:    cfg.MaxIPD,
-			BurstSize: cfg.BurstSize,
-			IdleMin:   cfg.IdleMin,
-			IdleMax:   cfg.IdleMax,
+			MaxIPD:          cfg.MaxIPD,
+			MinIPD:          cfg.MinIPD,
+			FixedChunkBytes: cfg.FixedChunk,
+			BurstSize:       cfg.BurstSize,
+			IdleMin:         cfg.IdleMin,
+			IdleMax:         cfg.IdleMax,
 		})
 		if err != nil {
 			_ = tr.Close()
 			return schema.RunManifest{}, fmt.Errorf("init shaped transport: %w", err)
 		}
 		tr = shaped
-		if cfg.BurstSize > 0 && cfg.IdleMax > 0 {
+		hasBurst := cfg.BurstSize > 0 && cfg.IdleMax > 0
+		switch {
+		case cfg.FixedChunk > 0 && hasBurst:
+			manifestShaper = "empirical-fixed-burst"
+		case cfg.FixedChunk > 0:
+			manifestShaper = "empirical-fixed"
+		case hasBurst:
 			manifestShaper = "empirical-burst"
 		}
 	}
@@ -573,6 +583,8 @@ func parseFlags(args []string) (Config, error) {
 	fs.StringVar(&cfg.ProfileLogs, "profile-logs", "", "matching Zeek logs directory for empirical shaper")
 	fs.StringVar(&cfg.ProfileJA4Prefix, "profile-ja4-prefix", "", "optional JA4 prefix filter when sampling empirical profile")
 	fs.DurationVar(&cfg.MaxIPD, "max-ipd", 250*time.Millisecond, "cap on sampled IPD delay (0 = uncapped)")
+	fs.DurationVar(&cfg.MinIPD, "min-ipd", 0, "minimum sleep between shaped chunks (0 = no floor)")
+	fs.IntVar(&cfg.FixedChunk, "fixed-chunk", 0, "fixed shaper chunk envelope bytes (0 = sample empirical lengths)")
 	fs.IntVar(&cfg.BurstSize, "burst-size", 0, "mean chunks per burst before an idle pause (0 = disabled)")
 	fs.DurationVar(&cfg.IdleMin, "idle-min", 0, "minimum pause between bursts when -burst-size > 0")
 	fs.DurationVar(&cfg.IdleMax, "idle-max", 0, "maximum pause between bursts when -burst-size > 0")

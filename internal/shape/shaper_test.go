@@ -343,3 +343,77 @@ func TestShapedTransportBurstIdleDelays(t *testing.T) {
 		t.Fatalf("expected context.DeadlineExceeded during idle pause, got %v", err)
 	}
 }
+
+func TestShapedTransportFixedChunkAndMinIPD(t *testing.T) {
+	cPipe, sPipe := newPipePair()
+	emptyProfile := Profile{
+		SchemaVersion: schema.SchemaVersion,
+		Source:        "fixed-test",
+		RecordLengths: nil,
+		IPDMillis:     []int64{0},
+	}
+
+	if _, err := NewShapedTransport(cPipe, emptyProfile, Options{FixedChunkBytes: -1}); err == nil {
+		t.Fatal("expected error for negative FixedChunkBytes")
+	}
+	if _, err := NewShapedTransport(cPipe, emptyProfile, Options{FixedChunkBytes: 512, MinIPD: -time.Millisecond}); err == nil {
+		t.Fatal("expected error for negative MinIPD")
+	}
+	if _, err := NewShapedTransport(cPipe, emptyProfile, Options{FixedChunkBytes: 512, MinIPD: 20 * time.Millisecond, MaxIPD: 5 * time.Millisecond}); err == nil {
+		t.Fatal("expected error when MinIPD > MaxIPD")
+	}
+
+	client, err := NewShapedTransport(cPipe, emptyProfile, Options{
+		FixedChunkBytes: 512,
+		MinIPD:          8 * time.Millisecond,
+		MaxIPD:          50 * time.Millisecond,
+		Seed:            7,
+	})
+	if err != nil {
+		t.Fatalf("NewShapedTransport client: %v", err)
+	}
+	defer func() { _ = client.Close() }()
+
+	server, err := NewShapedTransport(sPipe, DefaultServerProfile(), Options{Seed: 3})
+	if err != nil {
+		t.Fatalf("NewShapedTransport server: %v", err)
+	}
+	defer func() { _ = server.Close() }()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	// 1500 bytes at 512B chunks (509B real) -> exactly 3 chunks -> ~24ms minimum total sleep.
+	payload := make([]byte, 1500)
+	for i := range payload {
+		payload[i] = byte((i*13 + 5) & 0xff)
+	}
+	start := time.Now()
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- client.Send(ctx, payload)
+	}()
+	got, err := server.Recv(ctx)
+	if err != nil {
+		t.Fatalf("server.Recv: %v", err)
+	}
+	if sendErr := <-errCh; sendErr != nil {
+		t.Fatalf("client.Send: %v", sendErr)
+	}
+	elapsed := time.Since(start)
+	if !bytes.Equal(got, payload) {
+		t.Fatalf("fixed chunk payload integrity mismatch")
+	}
+	frames := cPipe.sentFrames()
+	if len(frames) != 3 {
+		t.Fatalf("expected 3 fixed-size frames, got %d", len(frames))
+	}
+	for i, f := range frames {
+		if len(f) != 512 {
+			t.Fatalf("frame %d length = %d, want 512", i, len(f))
+		}
+	}
+	if elapsed < 18*time.Millisecond {
+		t.Fatalf("expected MinIPD floor >= 18ms for 3 chunks, got %v", elapsed)
+	}
+}

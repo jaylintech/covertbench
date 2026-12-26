@@ -1,4 +1,4 @@
-# covertbench (Sprints 1–7)
+# covertbench (Sprints 1–8)
 
 A zero-ops, offline benchmarking suite for covert network channels, empirical traffic shaping, and passive encrypted-traffic detection. All components communicate exclusively via `.pcap` files and frozen `v1.0` JSON schemas (`internal/schema`).
 
@@ -44,7 +44,11 @@ Supports all `ch-tls` flags plus:
 - `-idle-max`: maximum pause between bursts when `-burst-size > 0`
 
 ### `ch-quic`
-Supports all `ch-tls` flags plus the same shaping flags as `ch-utls` (`-shaper`, `-sample-mode`, `-chaff-ratio`, `-profile-pcap`, `-profile-logs`, `-profile-ja4-prefix`, `-max-ipd`, `-burst-size`, `-idle-min`, `-idle-max`) over QUIC/UDP (`ALPN: h3`, TLS 1.3). Use `capture-docker -Channel ch-quic` (PowerShell) or `make capture-docker CHANNEL=ch-quic` (Linux) to automatically capture `udp port 443`.
+Supports all `ch-tls` flags plus the same shaping flags as `ch-utls` (`-shaper`, `-sample-mode`, `-chaff-ratio`, `-profile-pcap`, `-profile-logs`, `-profile-ja4-prefix`, `-max-ipd`, `-burst-size`, `-idle-min`, `-idle-max`) and two QUIC-specific framing controls over QUIC/UDP (`ALPN: h3`, TLS 1.3):
+- `-fixed-chunk`: fixed shaper chunk envelope bytes (`0` = sample empirical lengths; e.g. `1100` to fit cleanly inside one QUIC datagram and avoid high-entropy smear)
+- `-min-ipd`: minimum sleep between shaped chunks (`0` = no floor; prevents consecutive writes from coalescing into variable-size datagrams)
+
+Use `capture-docker -Channel ch-quic` (PowerShell) or `make capture-docker CHANNEL=ch-quic` (Linux) to automatically capture `udp port 443`.
 
 ### `probe`
 - `-logs`: directory containing Zeek NDJSON `conn.log` (and optional `ssl.log`) (required)
