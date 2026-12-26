@@ -35,9 +35,10 @@ type seenSeg struct {
 }
 
 type streamData struct {
-	origPayload   []byte
-	origDataTimes []time.Time
-	seen          map[seenSeg]struct{}
+	origPayload      []byte
+	origDataTimes    []time.Time
+	origDatagramLens []int
+	seen             map[seenSeg]struct{}
 }
 
 type packetReader interface {
@@ -100,6 +101,9 @@ func EnrichFlows(pcapPath string, records []zeeklog.FlowRecord) ([]schema.FlowFe
 				}
 			case "udp":
 				if s, ok := udpStreams[key]; ok {
+					if len(s.origDatagramLens) > 0 {
+						feat.UDPDatagramLengths = s.origDatagramLens
+					}
 					if h, ok := IPDShannonEntropy(s.origDataTimes); ok {
 						val := h
 						feat.IPDEntropyBits = &val
@@ -120,18 +124,21 @@ type FlowSample struct {
 	IPDs          []time.Duration
 }
 
-// ExtractFlowSamples scans pcapPath for TCP flows matching records (and optional ja4Prefix)
-// and returns per-flow outer TLS record lengths and client->server inter-packet delays.
+// ExtractFlowSamples scans pcapPath for TCP or UDP flows matching records (and optional ja4Prefix)
+// and returns per-flow outer TLS record lengths (TCP) or UDP datagram payload lengths (UDP)
+// along with client->server inter-packet delays.
 func ExtractFlowSamples(pcapPath string, records []zeeklog.FlowRecord, ja4Prefix string) ([]FlowSample, error) {
-	streams := make(map[FlowKey]*streamData)
+	tcpStreams := make(map[FlowKey]*streamData)
+	udpStreams := make(map[FlowKey]*streamData)
 	type flowMeta struct {
-		uid string
-		ja4 string
-		key FlowKey
+		uid   string
+		ja4   string
+		proto string
+		key   FlowKey
 	}
 	var matched []flowMeta
 	for _, rec := range records {
-		if rec.Features.Proto != "tcp" || rec.OrigP <= 0 {
+		if (rec.Features.Proto != "tcp" && rec.Features.Proto != "udp") || rec.OrigP <= 0 {
 			continue
 		}
 		if ja4Prefix != "" && !strings.HasPrefix(rec.Features.JA4, ja4Prefix) {
@@ -143,27 +150,43 @@ func ExtractFlowSamples(pcapPath string, records []zeeklog.FlowRecord, ja4Prefix
 			RespH: rec.Features.RespH,
 			RespP: rec.Features.RespP,
 		}
-		if _, exists := streams[key]; !exists {
-			streams[key] = &streamData{seen: make(map[seenSeg]struct{})}
+		switch rec.Features.Proto {
+		case "tcp":
+			if _, exists := tcpStreams[key]; !exists {
+				tcpStreams[key] = &streamData{seen: make(map[seenSeg]struct{})}
+			}
+		case "udp":
+			if _, exists := udpStreams[key]; !exists {
+				udpStreams[key] = &streamData{}
+			}
 		}
 		matched = append(matched, flowMeta{
-			uid: rec.Features.UID,
-			ja4: rec.Features.JA4,
-			key: key,
+			uid:   rec.Features.UID,
+			ja4:   rec.Features.JA4,
+			proto: rec.Features.Proto,
+			key:   key,
 		})
 	}
 
-	if len(streams) == 0 {
-		return nil, fmt.Errorf("no matching TCP flows found for prefix %q", ja4Prefix)
+	if len(tcpStreams) == 0 && len(udpStreams) == 0 {
+		return nil, fmt.Errorf("no matching TCP/UDP flows found for prefix %q", ja4Prefix)
 	}
-	if err := scanCapture(pcapPath, streams, nil); err != nil {
+	if err := scanCapture(pcapPath, tcpStreams, udpStreams); err != nil {
 		return nil, err
 	}
 
 	samples := make([]FlowSample, 0, len(matched))
 	for _, m := range matched {
-		s := streams[m.key]
-		lens := ExtractTLSRecordLengths(s.origPayload)
+		var s *streamData
+		var lens []int
+		switch m.proto {
+		case "tcp":
+			s = tcpStreams[m.key]
+			lens = ExtractTLSRecordLengths(s.origPayload)
+		case "udp":
+			s = udpStreams[m.key]
+			lens = append([]int(nil), s.origDatagramLens...)
+		}
 		ipds := make([]time.Duration, 0, len(s.origDataTimes))
 		for i := 1; i < len(s.origDataTimes); i++ {
 			dt := s.origDataTimes[i].Sub(s.origDataTimes[i-1])
@@ -290,6 +313,7 @@ func scanCapture(pcapPath string, tcpStreams, udpStreams map[FlowKey]*streamData
 				}
 				if s, tracked := udpStreams[key]; tracked {
 					s.origDataTimes = append(s.origDataTimes, ci.Timestamp)
+					s.origDatagramLens = append(s.origDatagramLens, len(udp.Payload))
 				}
 			}
 		}

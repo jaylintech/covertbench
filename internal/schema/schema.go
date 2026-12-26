@@ -39,6 +39,7 @@ type FlowFeatures struct {
 	JA4L               string   `json:"ja4l"`
 	JA4LS              string   `json:"ja4ls"`
 	TLSRecordLengths   []int    `json:"tls_record_lengths,omitempty"`
+	UDPDatagramLengths []int    `json:"udp_datagram_lengths,omitempty"`
 	IPDEntropyBits     *float64 `json:"ipd_entropy_bits,omitempty"`
 }
 
@@ -97,4 +98,5 @@ type BenchReport struct {
 	AsymmetrySeparation        SeparationMetric  `json:"asymmetry_separation"`
 	IPDEntropySeparation       *SeparationMetric `json:"ipd_entropy_separation,omitempty"`
 	RecordLenEntropySeparation *SeparationMetric `json:"record_len_entropy_separation,omitempty"`
+	UDPLenEntropySeparation    *SeparationMetric `json:"udp_len_entropy_separation,omitempty"`
 }

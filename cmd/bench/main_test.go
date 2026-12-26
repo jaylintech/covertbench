@@ -73,8 +73,8 @@ func TestBenchOnTestdataFixtures(t *testing.T) {
 	if report.DurationSeparation.ROCAUC <= 0.5 {
 		t.Fatalf("DurationSeparation.ROCAUC = %v, want > 0.5", report.DurationSeparation.ROCAUC)
 	}
-	if report.IPDEntropySeparation != nil || report.RecordLenEntropySeparation != nil {
-		t.Fatalf("expected nil Sprint 2 separation metrics on Sprint 1 fixtures")
+	if report.IPDEntropySeparation != nil || report.RecordLenEntropySeparation != nil || report.UDPLenEntropySeparation != nil {
+		t.Fatalf("expected nil Sprint 2/7 separation metrics on Sprint 1 fixtures")
 	}
 }
 
@@ -323,5 +323,78 @@ func TestBenchMinRecordsFilter(t *testing.T) {
 	}
 	if err := runBench(benchOptions{CovertPath: covertJSON, BenignPath: benignJSON, MinRecords: -1}, &comboOut); err == nil {
 		t.Fatal("expected error when -min-records < 0")
+	}
+}
+
+func TestBenchUDPLenEntropyAndMinRecords(t *testing.T) {
+	tmp := t.TempDir()
+	covertJSON := filepath.Join(tmp, "covert-udp.json")
+	benignJSON := filepath.Join(tmp, "benign-udp.json")
+
+	writeJSON := func(path string, v any) {
+		raw, err := json.MarshalIndent(v, "", "  ")
+		if err != nil {
+			t.Fatalf("marshal: %v", err)
+		}
+		if err := os.WriteFile(path, raw, 0o644); err != nil {
+			t.Fatalf("write %s: %v", path, err)
+		}
+	}
+
+	covert := []schema.FlowFeatures{
+		{
+			SchemaVersion:      schema.SchemaVersion,
+			UID:                "CCovUDP1",
+			Proto:              "udp",
+			DurationSec:        6.0,
+			ByteAsymmetryRatio: 1.2,
+			JA4:                "q13d0313h3_55b375c5d22e_4156cdf64688",
+			UDPDatagramLengths: []int{96, 96, 96, 96, 96, 96},
+		},
+	}
+	benign := []schema.FlowFeatures{
+		{
+			SchemaVersion:      schema.SchemaVersion,
+			UID:                "CBenUDPShort",
+			Proto:              "udp",
+			DurationSec:        0.05,
+			ByteAsymmetryRatio: 0.5,
+			JA4:                "q13d0315h3_55b375c5d22e_dc5437974b47",
+			UDPDatagramLengths: []int{1200, 64, 512},
+		},
+		{
+			SchemaVersion:      schema.SchemaVersion,
+			UID:                "CBenUDPLong",
+			Proto:              "udp",
+			DurationSec:        12.0,
+			ByteAsymmetryRatio: 0.4,
+			JA4:                "q13d0315h3_55b375c5d22e_dc5437974b47",
+			UDPDatagramLengths: []int{1200, 64, 72, 90, 140, 210, 380, 512, 890, 1180},
+		},
+	}
+	writeJSON(covertJSON, covert)
+	writeJSON(benignJSON, benign)
+
+	var mdBuf bytes.Buffer
+	if err := runBench(benchOptions{CovertPath: covertJSON, BenignPath: benignJSON}, &mdBuf); err != nil {
+		t.Fatalf("runBench markdown: %v", err)
+	}
+	if !strings.Contains(mdBuf.String(), "UDP Len Entropy (bits)") {
+		t.Fatalf("markdown output missing UDP Len Entropy (bits):\n%s", mdBuf.String())
+	}
+
+	var jsonBuf bytes.Buffer
+	if err := runBench(benchOptions{CovertPath: covertJSON, BenignPath: benignJSON, MinRecords: 10, AsJSON: true}, &jsonBuf); err != nil {
+		t.Fatalf("runBench json -min-records: %v", err)
+	}
+	var report schema.BenchReport
+	if err := json.Unmarshal(jsonBuf.Bytes(), &report); err != nil {
+		t.Fatalf("unmarshal report: %v", err)
+	}
+	if report.CohortFilter != "min-records:10" || report.BenignFlowCount != 1 {
+		t.Fatalf("unexpected UDP min-records report: filter=%q count=%d", report.CohortFilter, report.BenignFlowCount)
+	}
+	if report.UDPLenEntropySeparation == nil || math.Abs(report.UDPLenEntropySeparation.ROCAUC-1.0) > 1e-9 {
+		t.Fatalf("unexpected UDPLenEntropySeparation: %+v", report.UDPLenEntropySeparation)
 	}
 }

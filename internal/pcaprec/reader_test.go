@@ -173,10 +173,10 @@ func TestEnrichFlowsUDPQUICIPD(t *testing.T) {
 		data []byte
 	}{
 		{t0, buildUDPPacket(t, "10.99.0.1", "10.99.0.2", 52001, 443, []byte("quic-1"))},
-		{t0.Add(500 * time.Millisecond), buildUDPPacket(t, "10.99.0.1", "10.99.0.2", 52001, 443, []byte("quic-2"))},
-		// Reverse server->client UDP packet should not affect orig IPD.
+		{t0.Add(500 * time.Millisecond), buildUDPPacket(t, "10.99.0.1", "10.99.0.2", 52001, 443, []byte("quic-packet2"))},
+		// Reverse server->client UDP packet should not affect orig IPD or datagram lengths.
 		{t0.Add(510 * time.Millisecond), buildUDPPacket(t, "10.99.0.2", "10.99.0.1", 443, 52001, []byte("ack"))},
-		{t0.Add(1000 * time.Millisecond), buildUDPPacket(t, "10.99.0.1", "10.99.0.2", 52001, 443, []byte("quic-3"))},
+		{t0.Add(1000 * time.Millisecond), buildUDPPacket(t, "10.99.0.1", "10.99.0.2", 52001, 443, []byte("quic-packet-000003"))},
 	}
 	for _, p := range pkts {
 		if err := w.WritePacket(gopacket.CaptureInfo{
@@ -213,5 +213,103 @@ func TestEnrichFlowsUDPQUICIPD(t *testing.T) {
 	}
 	if *enriched[0].IPDEntropyBits != 0.0 {
 		t.Fatalf("constant 500ms UDP IPD entropy = %v, want 0.0", *enriched[0].IPDEntropyBits)
+	}
+	wantLens := []int{6, 12, 18}
+	if len(enriched[0].UDPDatagramLengths) != len(wantLens) {
+		t.Fatalf("UDPDatagramLengths = %v, want %v", enriched[0].UDPDatagramLengths, wantLens)
+	}
+	for i, want := range wantLens {
+		if enriched[0].UDPDatagramLengths[i] != want {
+			t.Fatalf("UDPDatagramLengths[%d] = %d, want %d", i, enriched[0].UDPDatagramLengths[i], want)
+		}
+	}
+}
+
+func TestExtractFlowSamplesUDP(t *testing.T) {
+	pcapPath := filepath.Join(t.TempDir(), "udp-samples.pcap")
+	f, err := os.Create(pcapPath)
+	if err != nil {
+		t.Fatalf("create pcap: %v", err)
+	}
+	w := pcapgo.NewWriter(f)
+	if err := w.WriteFileHeader(65535, layers.LinkTypeEthernet); err != nil {
+		t.Fatalf("write header: %v", err)
+	}
+
+	t0 := time.Unix(1733000000, 0).UTC()
+	pkts := []struct {
+		ts   time.Time
+		data []byte
+	}{
+		{t0, buildUDPPacket(t, "10.99.0.1", "10.99.0.2", 53001, 443, make([]byte, 1200))},
+		{t0.Add(20 * time.Millisecond), buildUDPPacket(t, "10.99.0.1", "10.99.0.2", 53001, 443, make([]byte, 64))},
+		{t0.Add(55 * time.Millisecond), buildUDPPacket(t, "10.99.0.1", "10.99.0.2", 53001, 443, make([]byte, 512))},
+		// Non-matching JA4 prefix flow should be ignored.
+		{t0.Add(10 * time.Millisecond), buildUDPPacket(t, "10.99.0.1", "10.99.0.3", 53002, 443, make([]byte, 999))},
+	}
+	for _, p := range pkts {
+		if err := w.WritePacket(gopacket.CaptureInfo{
+			Timestamp:     p.ts,
+			CaptureLength: len(p.data),
+			Length:        len(p.data),
+		}, p.data); err != nil {
+			t.Fatalf("write packet: %v", err)
+		}
+	}
+	_ = f.Close()
+
+	records := []zeeklog.FlowRecord{
+		{
+			OrigP:   53001,
+			StartTS: float64(t0.Unix()),
+			Features: schema.FlowFeatures{
+				SchemaVersion: schema.SchemaVersion,
+				UID:           "CQuicMatch",
+				OrigH:         "10.99.0.1",
+				RespH:         "10.99.0.2",
+				RespP:         443,
+				Proto:         "udp",
+				JA4:           "q13d0315h3_55b375c5d22e_dc5437974b47",
+			},
+		},
+		{
+			OrigP:   53002,
+			StartTS: float64(t0.Unix()),
+			Features: schema.FlowFeatures{
+				SchemaVersion: schema.SchemaVersion,
+				UID:           "CQuicOther",
+				OrigH:         "10.99.0.1",
+				RespH:         "10.99.0.3",
+				RespP:         443,
+				Proto:         "udp",
+				JA4:           "q13d0316h3_55b375c5d22e_dc4af083c550",
+			},
+		},
+	}
+
+	samples, err := ExtractFlowSamples(pcapPath, records, "q13d0315h3_55b375c5d22e")
+	if err != nil {
+		t.Fatalf("ExtractFlowSamples UDP: %v", err)
+	}
+	if len(samples) != 1 || samples[0].UID != "CQuicMatch" {
+		t.Fatalf("unexpected samples: %+v", samples)
+	}
+	wantLens := []int{1200, 64, 512}
+	if len(samples[0].RecordLengths) != len(wantLens) {
+		t.Fatalf("RecordLengths = %v, want %v", samples[0].RecordLengths, wantLens)
+	}
+	for i, want := range wantLens {
+		if samples[0].RecordLengths[i] != want {
+			t.Fatalf("RecordLengths[%d] = %d, want %d", i, samples[0].RecordLengths[i], want)
+		}
+	}
+	wantIPDs := []time.Duration{20 * time.Millisecond, 35 * time.Millisecond}
+	if len(samples[0].IPDs) != len(wantIPDs) {
+		t.Fatalf("IPDs = %v, want %v", samples[0].IPDs, wantIPDs)
+	}
+	for i, want := range wantIPDs {
+		if samples[0].IPDs[i] != want {
+			t.Fatalf("IPDs[%d] = %v, want %v", i, samples[0].IPDs[i], want)
+		}
 	}
 }

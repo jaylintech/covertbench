@@ -67,6 +67,10 @@ func evaluateReport(covert, benign []schema.FlowFeatures) (schema.BenchReport, e
 		m := analyzeSeparation("record_len_entropy_bits", covRec, benRec)
 		report.RecordLenEntropySeparation = &m
 	}
+	if covUDP, benUDP := collectUDPLenEntropies(covert), collectUDPLenEntropies(benign); len(covUDP) > 0 && len(benUDP) > 0 {
+		m := analyzeSeparation("udp_len_entropy_bits", covUDP, benUDP)
+		report.UDPLenEntropySeparation = &m
+	}
 
 	return report, nil
 }
@@ -86,6 +90,16 @@ func collectRecordLenEntropies(flows []schema.FlowFeatures) []float64 {
 	for _, f := range flows {
 		if len(f.TLSRecordLengths) > 0 {
 			vals = append(vals, recordLengthEntropy(f.TLSRecordLengths))
+		}
+	}
+	return vals
+}
+
+func collectUDPLenEntropies(flows []schema.FlowFeatures) []float64 {
+	var vals []float64
+	for _, f := range flows {
+		if len(f.UDPDatagramLengths) > 0 {
+			vals = append(vals, recordLengthEntropy(f.UDPDatagramLengths))
 		}
 	}
 	return vals
@@ -340,6 +354,13 @@ func formatMarkdown(r schema.BenchReport) string {
 			rl.ROCAUC, rl.BestDirection, rl.BestThreshold, rl.BestTPR*100, rl.BestFPR*100)
 	}
 
+	if ul := r.UDPLenEntropySeparation; ul != nil {
+		fmt.Fprintf(&sb, "| **UDP Len Entropy (bits)** | med %.3f (min %.3f, max %.3f) | med %.3f (min %.3f, max %.3f) | AUC %.3f; `%s %.3f` -> TPR %.1f%%, FPR %.1f%% |\n",
+			ul.CovertStats.Median, ul.CovertStats.Min, ul.CovertStats.Max,
+			ul.BenignStats.Median, ul.BenignStats.Min, ul.BenignStats.Max,
+			ul.ROCAUC, ul.BestDirection, ul.BestThreshold, ul.BestTPR*100, ul.BestFPR*100)
+	}
+
 	if len(j.CovertFingerprints) > 0 {
 		sb.WriteString("\n### Covert JA4 Fingerprints\n\n")
 		sb.WriteString("| JA4 | Covert Flows | Benign Flows | Collides |\n")
@@ -408,7 +429,11 @@ func filterBenignCohort(covert, benign []schema.FlowFeatures, matchJA4 bool, ja4
 		labels = append(labels, fmt.Sprintf("min-records:%d", minRecords))
 		var next []schema.FlowFeatures
 		for _, f := range filtered {
-			if len(f.TLSRecordLengths) >= minRecords {
+			recCount := len(f.TLSRecordLengths)
+			if recCount == 0 {
+				recCount = len(f.UDPDatagramLengths)
+			}
+			if recCount >= minRecords {
 				next = append(next, f)
 			}
 		}
@@ -467,7 +492,7 @@ func main() {
 	flag.StringVar(&opts.BenignPath, "benign", "", "path to benign FlowFeatures JSON file")
 	flag.BoolVar(&opts.MatchJA4, "match-ja4", false, "filter benign dataset to flows matching any JA4 in the covert dataset")
 	flag.StringVar(&opts.JA4Prefix, "ja4-prefix", "", "filter benign dataset to flows whose JA4 starts with this prefix")
-	flag.IntVar(&opts.MinRecords, "min-records", 0, "filter benign dataset to flows with at least N extracted TLS records")
+	flag.IntVar(&opts.MinRecords, "min-records", 0, "filter benign dataset to flows with at least N extracted TLS records or UDP datagrams")
 	flag.BoolVar(&opts.AsJSON, "json", false, "emit BenchReport JSON instead of Markdown")
 	flag.Parse()
 

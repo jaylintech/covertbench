@@ -31,6 +31,7 @@ import (
 
 	"covertbench/internal/channel"
 	"covertbench/internal/schema"
+	"covertbench/internal/shape"
 )
 
 const (
@@ -41,18 +42,28 @@ const (
 
 // Config holds CLI configuration for ch-quic server or client execution.
 type Config struct {
-	Role        string
-	Addr        string
-	Mode        string
-	Bytes       int64
-	Chunk       int
-	Interval    time.Duration
-	Count       int
-	BeaconBytes int
-	SNI         string
-	Manifest    string
-	Notes       string
-	Once        bool
+	Role             string
+	Addr             string
+	Mode             string
+	Shaper           string
+	SampleMode       string
+	ChaffRatio       float64
+	ProfilePcap      string
+	ProfileLogs      string
+	ProfileJA4Prefix string
+	MaxIPD           time.Duration
+	BurstSize        int
+	IdleMin          time.Duration
+	IdleMax          time.Duration
+	Bytes            int64
+	Chunk            int
+	Interval         time.Duration
+	Count            int
+	BeaconBytes      int
+	SNI              string
+	Manifest         string
+	Notes            string
+	Once             bool
 }
 
 type quicTransport struct {
@@ -233,7 +244,7 @@ func StartServer(ctx context.Context, cfg Config) (string, func() error, error) 
 			wg.Add(1)
 			go func(c *quic.Conn) {
 				defer wg.Done()
-				handleServerConn(ctx, c, cfg.Mode)
+				handleServerConn(ctx, c, cfg)
 			}(conn)
 
 			if cfg.Once {
@@ -251,7 +262,7 @@ func StartServer(ctx context.Context, cfg Config) (string, func() error, error) 
 	return ln.Addr().String(), wait, nil
 }
 
-func handleServerConn(ctx context.Context, conn *quic.Conn, mode string) {
+func handleServerConn(ctx context.Context, conn *quic.Conn, cfg Config) {
 	stream, err := conn.AcceptStream(ctx)
 	if err != nil {
 		if ctx.Err() == nil {
@@ -259,10 +270,22 @@ func handleServerConn(ctx context.Context, conn *quic.Conn, mode string) {
 		}
 		return
 	}
-	tr := &quicTransport{conn: conn, stream: stream, closeConn: false}
+	tr := channel.Transport(&quicTransport{conn: conn, stream: stream, closeConn: false})
 	defer func() { _ = tr.Close() }()
 
-	switch mode {
+	if cfg.Shaper == "empirical" {
+		shaped, err := shape.NewShapedTransport(tr, shape.DefaultServerProfile(), shape.Options{
+			MaxIPD:               0,
+			DownstreamChaffRatio: cfg.ChaffRatio,
+		})
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "server shaper error: %v\n", err)
+			return
+		}
+		tr = shaped
+	}
+
+	switch cfg.Mode {
 	case "exfil":
 		if err := handleServerExfil(ctx, tr); err != nil && ctx.Err() == nil {
 			fmt.Fprintf(os.Stderr, "server exfil error: %v\n", err)
@@ -332,6 +355,23 @@ func RunClient(ctx context.Context, cfg Config) (schema.RunManifest, error) {
 		return schema.RunManifest{}, fmt.Errorf("invalid beacon parameters: count=%d beacon-bytes=%d", cfg.Count, cfg.BeaconBytes)
 	}
 
+	shaperMode := cfg.Shaper
+	if shaperMode == "" {
+		shaperMode = "none"
+	}
+	var shapeProfile shape.Profile
+	switch shaperMode {
+	case "none":
+	case "empirical":
+		var err error
+		shapeProfile, err = shape.LoadProfileWithMode(cfg.ProfilePcap, cfg.ProfileLogs, cfg.ProfileJA4Prefix, cfg.SampleMode)
+		if err != nil {
+			return schema.RunManifest{}, fmt.Errorf("load empirical profile: %w", err)
+		}
+	default:
+		return schema.RunManifest{}, fmt.Errorf("invalid -shaper %q: expected none or empirical", shaperMode)
+	}
+
 	sni := cfg.SNI
 	if sni == "" {
 		sni = "covertbench.local"
@@ -353,7 +393,24 @@ func RunClient(ctx context.Context, cfg Config) (schema.RunManifest, error) {
 		return schema.RunManifest{}, fmt.Errorf("open quic stream: %w", err)
 	}
 
-	tr := &quicTransport{conn: conn, stream: stream, closeConn: true}
+	tr := channel.Transport(&quicTransport{conn: conn, stream: stream, closeConn: true})
+	manifestShaper := shaperMode
+	if shaperMode == "empirical" {
+		shaped, err := shape.NewShapedTransport(tr, shapeProfile, shape.Options{
+			MaxIPD:    cfg.MaxIPD,
+			BurstSize: cfg.BurstSize,
+			IdleMin:   cfg.IdleMin,
+			IdleMax:   cfg.IdleMax,
+		})
+		if err != nil {
+			_ = tr.Close()
+			return schema.RunManifest{}, fmt.Errorf("init shaped transport: %w", err)
+		}
+		tr = shaped
+		if cfg.BurstSize > 0 && cfg.IdleMax > 0 {
+			manifestShaper = "empirical-burst"
+		}
+	}
 	defer func() { _ = tr.Close() }()
 
 	start := time.Now()
@@ -384,7 +441,7 @@ func RunClient(ctx context.Context, cfg Config) (schema.RunManifest, error) {
 		RunID:         runID,
 		TimestampUTC:  time.Now().UTC().Format(time.RFC3339),
 		Channel:       "ch-quic",
-		Shaper:        "none",
+		Shaper:        manifestShaper,
 		TrafficMode:   cfg.Mode,
 		PayloadBytes:  totalBytes,
 		DurationSec:   durationSec,
@@ -509,6 +566,16 @@ func parseFlags(args []string) (Config, error) {
 	fs.StringVar(&cfg.Role, "role", "", "role: server or client")
 	fs.StringVar(&cfg.Addr, "addr", "10.99.0.2:443", "listen or target host:port")
 	fs.StringVar(&cfg.Mode, "mode", "exfil", "traffic mode: exfil or beacon")
+	fs.StringVar(&cfg.Shaper, "shaper", "none", "traffic shaper: none or empirical")
+	fs.StringVar(&cfg.SampleMode, "sample-mode", shape.SampleModeSingleFlow, "empirical sampling mode: single-flow or pooled")
+	fs.Float64Var(&cfg.ChaffRatio, "chaff-ratio", 0, "server-side downstream chaff bytes per inbound chunk byte (e.g. 2.5)")
+	fs.StringVar(&cfg.ProfilePcap, "profile-pcap", "", "benign .pcap/.pcapng path for empirical shaper")
+	fs.StringVar(&cfg.ProfileLogs, "profile-logs", "", "matching Zeek logs directory for empirical shaper")
+	fs.StringVar(&cfg.ProfileJA4Prefix, "profile-ja4-prefix", "", "optional JA4 prefix filter when sampling empirical profile")
+	fs.DurationVar(&cfg.MaxIPD, "max-ipd", 250*time.Millisecond, "cap on sampled IPD delay (0 = uncapped)")
+	fs.IntVar(&cfg.BurstSize, "burst-size", 0, "mean chunks per burst before an idle pause (0 = disabled)")
+	fs.DurationVar(&cfg.IdleMin, "idle-min", 0, "minimum pause between bursts when -burst-size > 0")
+	fs.DurationVar(&cfg.IdleMax, "idle-max", 0, "maximum pause between bursts when -burst-size > 0")
 	fs.Int64Var(&cfg.Bytes, "bytes", 5242880, "total payload bytes in exfil mode")
 	fs.IntVar(&cfg.Chunk, "chunk", 16384, "frame chunk size in exfil mode")
 	fs.DurationVar(&cfg.Interval, "interval", 2*time.Second, "beacon interval in beacon mode")

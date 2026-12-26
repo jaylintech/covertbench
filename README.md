@@ -1,4 +1,4 @@
-# covertbench (Sprints 1–6)
+# covertbench (Sprints 1–7)
 
 A zero-ops, offline benchmarking suite for covert network channels, empirical traffic shaping, and passive encrypted-traffic detection. All components communicate exclusively via `.pcap` files and frozen `v1.0` JSON schemas (`internal/schema`).
 
@@ -6,11 +6,11 @@ A zero-ops, offline benchmarking suite for covert network channels, empirical tr
 
 - **`cmd/ch-tls`**: Naive TLS 1.3 covert channel (`crypto/tls`, auto-generated in-memory ECDSA P-256 certificate) supporting `exfil` and `beacon` modes.
 - **`cmd/ch-utls`**: Handshake-mimicking TLS 1.3 covert channel (`refraction-networking/utls >= v1.8.2`) supporting `firefox`, `firefox120`, `chrome`, and `randomized` profiles, single-write framing, and optional `-shaper empirical`.
-- **`cmd/ch-quic`**: QUIC/HTTP3-ALPN (`h3`) covert channel (`github.com/quic-go/quic-go`) over UDP/443 supporting `exfil` and `beacon` modes with single-write framing.
-- **`internal/shape`**: Empirical traffic-shaping middleware (`ShapedTransport`) wrapping any `channel.Transport` to fragment, chaff-pad, and delay packets using record lengths and IPDs sampled from a benign `.pcap`.
-- **`cmd/probe`**: Offline Zeek NDJSON (`conn.log` + `ssl.log`) and optional `.pcap`/`.pcapng` extractor outputting normalized `FlowFeatures` JSON (`schema_version: "1.0"`), including TCP TLS record lengths and TCP/UDP IPD entropy.
-- **`cmd/bench`**: Compares covert vs. benign `FlowFeatures` JSON datasets across JA4 uniqueness/collision, duration, byte asymmetry, IPD entropy, and TLS record-length entropy, with optional cohort filtering (`-match-ja4`, `-ja4-prefix`, `-min-records`).
-- **`internal/pcaprec`**: Pure-Go `gopacket/pcapgo` reader, 5-tuple matcher, outer TLS 1.3 record-length parser (`ExtractTLSRecordLengths`), and 10ms-binned IPD Shannon entropy calculator (`IPDShannonEntropy`).
+- **`cmd/ch-quic`**: QUIC/HTTP3-ALPN (`h3`) covert channel (`github.com/quic-go/quic-go`) over UDP/443 supporting `exfil` and `beacon` modes with single-write framing and optional `-shaper empirical` (including downstream chaff and burst-idle shaping).
+- **`internal/shape`**: Empirical traffic-shaping middleware (`ShapedTransport`) wrapping any `channel.Transport` to fragment, chaff-pad, and delay packets using record lengths (TCP) or UDP datagram lengths (UDP) and IPDs sampled from a benign `.pcap`.
+- **`cmd/probe`**: Offline Zeek NDJSON (`conn.log` + `ssl.log`) and optional `.pcap`/`.pcapng` extractor outputting normalized `FlowFeatures` JSON (`schema_version: "1.0"`), including TCP TLS record lengths, UDP datagram lengths (`udp_datagram_lengths`), and TCP/UDP IPD entropy.
+- **`cmd/bench`**: Compares covert vs. benign `FlowFeatures` JSON datasets across JA4 uniqueness/collision, duration, byte asymmetry, IPD entropy, TLS record-length entropy, and UDP datagram-length entropy, with optional cohort filtering (`-match-ja4`, `-ja4-prefix`, `-min-records`).
+- **`internal/pcaprec`**: Pure-Go `gopacket/pcapgo` reader, 5-tuple matcher, outer TLS 1.3 record-length parser (`ExtractTLSRecordLengths`), UDP datagram-length capture, and 10ms-binned IPD Shannon entropy calculator (`IPDShannonEntropy`).
 - **`Dockerfile.zeek`**: Ephemeral `zeek/zeek:lts` + `zeek/foxio/ja4-zeek-scripts` + `tcpdump` image.
 
 ## CLI Reference
@@ -44,11 +44,11 @@ Supports all `ch-tls` flags plus:
 - `-idle-max`: maximum pause between bursts when `-burst-size > 0`
 
 ### `ch-quic`
-Supports all `ch-tls` flags over QUIC/UDP (`ALPN: h3`, TLS 1.3). Use `capture-docker -Channel ch-quic` (PowerShell) or `make capture-docker CHANNEL=ch-quic` (Linux) to automatically capture `udp port 443`.
+Supports all `ch-tls` flags plus the same shaping flags as `ch-utls` (`-shaper`, `-sample-mode`, `-chaff-ratio`, `-profile-pcap`, `-profile-logs`, `-profile-ja4-prefix`, `-max-ipd`, `-burst-size`, `-idle-min`, `-idle-max`) over QUIC/UDP (`ALPN: h3`, TLS 1.3). Use `capture-docker -Channel ch-quic` (PowerShell) or `make capture-docker CHANNEL=ch-quic` (Linux) to automatically capture `udp port 443`.
 
 ### `probe`
 - `-logs`: directory containing Zeek NDJSON `conn.log` (and optional `ssl.log`) (required)
-- `-pcap`: optional matching `.pcap`/`.pcapng` for Sprint 2 TLS record lengths (`tls_record_lengths`) and IPD entropy (`ipd_entropy_bits`)
+- `-pcap`: optional matching `.pcap`/`.pcapng` for TLS record lengths (`tls_record_lengths`), UDP datagram lengths (`udp_datagram_lengths`), and IPD entropy (`ipd_entropy_bits`)
 - `-out`: output JSON path (writes to stdout if omitted)
 
 ### `bench`
@@ -56,7 +56,7 @@ Supports all `ch-tls` flags over QUIC/UDP (`ALPN: h3`, TLS 1.3). Use `capture-do
 - `-benign`: path to benign `FlowFeatures` JSON file (required)
 - `-match-ja4`: filter benign dataset to flows matching any non-empty JA4 in the covert dataset
 - `-ja4-prefix`: filter benign dataset to flows whose JA4 starts with this prefix
-- `-min-records`: filter benign dataset to flows with at least `N` extracted TLS records (avoids comparing long tunnels against 1–4 record handshakes)
+- `-min-records`: filter benign dataset to flows with at least `N` extracted TLS records or UDP datagrams (avoids comparing long tunnels against 1–4 packet handshakes)
 - `-json`: emit `BenchReport` JSON instead of Markdown summary
 
 ## Quickstart: Windows (PowerShell + Docker Desktop)
