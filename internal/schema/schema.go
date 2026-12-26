@@ -53,14 +53,14 @@ type JA4Detail struct {
 
 // JA4Summary reports JA4 collision and novelty-rule metrics between covert and benign flows.
 type JA4Summary struct {
-	CovertTLSFlows    int         `json:"covert_tls_flows"`
-	BenignTLSFlows    int         `json:"benign_tls_flows"`
-	UniqueCovertJA4   int         `json:"unique_covert_ja4"`
-	UniqueBenignJA4   int         `json:"unique_benign_ja4"`
-	CollidingHashes   int         `json:"colliding_hashes"`
-	CollidingFlows    int         `json:"colliding_flows"`
-	CollisionRate     float64     `json:"collision_rate"`
-	NoveltyRuleTPR    float64     `json:"novelty_rule_tpr"`
+	CovertTLSFlows     int         `json:"covert_tls_flows"`
+	BenignTLSFlows     int         `json:"benign_tls_flows"`
+	UniqueCovertJA4    int         `json:"unique_covert_ja4"`
+	UniqueBenignJA4    int         `json:"unique_benign_ja4"`
+	CollidingHashes    int         `json:"colliding_hashes"`
+	CollidingFlows     int         `json:"colliding_flows"`
+	CollisionRate      float64     `json:"collision_rate"`
+	NoveltyRuleTPR     float64     `json:"novelty_rule_tpr"`
 	CovertFingerprints []JA4Detail `json:"covert_fingerprints"`
 }
 
@@ -76,15 +76,15 @@ type DistributionStats struct {
 
 // SeparationMetric reports ROC AUC and best single-threshold separation for a numeric feature.
 type SeparationMetric struct {
-	Feature        string            `json:"feature"`
-	CovertStats    DistributionStats `json:"covert_stats"`
-	BenignStats    DistributionStats `json:"benign_stats"`
-	ROCAUC         float64           `json:"roc_auc"`
-	BestDirection  string            `json:"best_direction"`
-	BestThreshold  float64           `json:"best_threshold"`
-	BestTPR        float64           `json:"best_tpr"`
-	BestFPR        float64           `json:"best_fpr"`
-	BestYoudenJ    float64           `json:"best_youden_j"`
+	Feature       string            `json:"feature"`
+	CovertStats   DistributionStats `json:"covert_stats"`
+	BenignStats   DistributionStats `json:"benign_stats"`
+	ROCAUC        float64           `json:"roc_auc"`
+	BestDirection string            `json:"best_direction"`
+	BestThreshold float64           `json:"best_threshold"`
+	BestTPR       float64           `json:"best_tpr"`
+	BestFPR       float64           `json:"best_fpr"`
+	BestYoudenJ   float64           `json:"best_youden_j"`
 }
 
 // BenchReport is the structured JSON output produced by cmd/bench -json.
