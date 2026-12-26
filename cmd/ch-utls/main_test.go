@@ -308,3 +308,15 @@ func TestUTLSEmpiricalShapedExfilAndBeacon(t *testing.T) {
 		}
 	})
 }
+
+func TestUTLSStartServerValidation(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	if _, _, err := StartServer(ctx, Config{Role: "server", Addr: "127.0.0.1:0", Mode: "exfil", Shaper: "empiricla"}); err == nil {
+		t.Fatal("expected error for invalid -shaper")
+	}
+	if _, _, err := StartServer(ctx, Config{Role: "server", Addr: "127.0.0.1:0", Mode: "exfil", Shaper: "empirical", ChaffRatio: -1}); err == nil {
+		t.Fatal("expected error for negative -chaff-ratio")
+	}
+}

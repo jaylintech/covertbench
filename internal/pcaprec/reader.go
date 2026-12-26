@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"sort"
 	"strings"
 	"time"
 
@@ -34,8 +35,13 @@ type seenSeg struct {
 	length int
 }
 
+type tcpSegment struct {
+	seq     uint32
+	payload []byte
+}
+
 type streamData struct {
-	origPayload      []byte
+	tcpSegs          []tcpSegment
 	origDataTimes    []time.Time
 	origDatagramLens []int
 	seen             map[seenSeg]struct{}
@@ -91,7 +97,7 @@ func EnrichFlows(pcapPath string, records []zeeklog.FlowRecord) ([]schema.FlowFe
 			switch feat.Proto {
 			case "tcp":
 				if s, ok := tcpStreams[key]; ok {
-					if lens := ExtractTLSRecordLengths(s.origPayload); len(lens) > 0 {
+					if lens := ExtractTLSRecordLengths(reassembleTCP(s.tcpSegs)); len(lens) > 0 {
 						feat.TLSRecordLengths = lens
 					}
 					if h, ok := IPDShannonEntropy(s.origDataTimes); ok {
@@ -182,7 +188,7 @@ func ExtractFlowSamples(pcapPath string, records []zeeklog.FlowRecord, ja4Prefix
 		switch m.proto {
 		case "tcp":
 			s = tcpStreams[m.key]
-			lens = ExtractTLSRecordLengths(s.origPayload)
+			lens = ExtractTLSRecordLengths(reassembleTCP(s.tcpSegs))
 		case "udp":
 			s = udpStreams[m.key]
 			lens = append([]int(nil), s.origDatagramLens...)
@@ -294,7 +300,10 @@ func scanCapture(pcapPath string, tcpStreams, udpStreams map[FlowKey]*streamData
 				continue
 			}
 			s.seen[seg] = struct{}{}
-			s.origPayload = append(s.origPayload, tcp.Payload...)
+			s.tcpSegs = append(s.tcpSegs, tcpSegment{
+				seq:     tcp.Seq,
+				payload: append([]byte(nil), tcp.Payload...),
+			})
 			s.origDataTimes = append(s.origDataTimes, ci.Timestamp)
 			continue
 		}
@@ -319,6 +328,38 @@ func scanCapture(pcapPath string, tcpStreams, udpStreams map[FlowKey]*streamData
 		}
 	}
 	return nil
+}
+
+func reassembleTCP(segs []tcpSegment) []byte {
+	if len(segs) == 0 {
+		return nil
+	}
+	sorted := append([]tcpSegment(nil), segs...)
+	sort.Slice(sorted, func(i, j int) bool {
+		if sorted[i].seq != sorted[j].seq {
+			return int32(sorted[i].seq-sorted[j].seq) < 0
+		}
+		return len(sorted[i].payload) > len(sorted[j].payload)
+	})
+
+	var out []byte
+	nextSeq := sorted[0].seq
+	for _, seg := range sorted {
+		if len(seg.payload) == 0 {
+			continue
+		}
+		segEnd := seg.seq + uint32(len(seg.payload))
+		if int32(segEnd-nextSeq) <= 0 {
+			continue
+		}
+		startOff := 0
+		if diff := int32(nextSeq - seg.seq); diff > 0 {
+			startOff = int(diff)
+		}
+		out = append(out, seg.payload[startOff:]...)
+		nextSeq = segEnd
+	}
+	return out
 }
 
 func extractIPs(pkt gopacket.Packet) (string, string, bool) {

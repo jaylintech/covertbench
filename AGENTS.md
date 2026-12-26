@@ -11,7 +11,7 @@ All components communicate exclusively through `.pcap` files and versioned JSON 
 4. `cmd/bench` (Scoreboard): Compares covert vs. benign `FlowFeatures` JSON datasets and outputs reproducible throughput vs. TPR/FPR metrics.
 
 ## Hard Engineering Constraints
-- **Go 1.24+ & Stdlib First:** Prefer the Go standard library (`flag`, `encoding/json`, `crypto/tls`, `net`, `bufio`). Do not add CLI frameworks (no Cobra/Viper), ORMs, web dashboards, or logging frameworks.
+- **Go 1.26+ & Stdlib First:** Prefer the Go standard library (`flag`, `encoding/json`, `crypto/tls`, `net`, `bufio`). Do not add CLI frameworks (no Cobra/Viper), ORMs, web dashboards, or logging frameworks.
 - **Approved External Dependencies Only:** Only introduce external modules when explicitly requested by the current sprint:
   - `github.com/gopacket/gopacket` (prefer pure-Go `pcapgo` over CGo `pcap` to avoid libpcap build friction)
   - `github.com/refraction-networking/utls` (pin `v1.8.2` or newer)

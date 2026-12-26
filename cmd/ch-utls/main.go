@@ -219,6 +219,12 @@ func StartServer(ctx context.Context, cfg Config) (string, func() error, error) 
 	if cfg.Mode != "exfil" && cfg.Mode != "beacon" {
 		return "", nil, fmt.Errorf("invalid mode %q: expected exfil or beacon", cfg.Mode)
 	}
+	if cfg.Shaper != "" && cfg.Shaper != "none" && cfg.Shaper != "empirical" {
+		return "", nil, fmt.Errorf("invalid -shaper %q: expected none or empirical", cfg.Shaper)
+	}
+	if cfg.ChaffRatio < 0 {
+		return "", nil, fmt.Errorf("invalid -chaff-ratio %v: must be >= 0", cfg.ChaffRatio)
+	}
 	cert, err := generateSelfSignedCert(cfg.Addr, cfg.SNI)
 	if err != nil {
 		return "", nil, err
@@ -271,6 +277,7 @@ func StartServer(ctx context.Context, cfg Config) (string, func() error, error) 
 			}
 		}
 		wg.Wait()
+		_ = ln.Close()
 	}()
 
 	wait := func() error {

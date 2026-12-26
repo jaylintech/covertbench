@@ -2,6 +2,7 @@ SHELL := /bin/bash
 .PHONY: build test zeek-build netns-up netns-down zeek-run capture-docker
 
 ZEEK_IMAGE := covertbench-zeek
+GOARCH ?= $(shell go env GOARCH)
 PCAP ?= captures/run01.pcap
 OUTDIR ?= captures/run01/logs
 CHANNEL ?= ch-tls
@@ -56,7 +57,7 @@ zeek-run:
 
 capture-docker:
 	mkdir -p "bin" "captures/$(RUN)"
-	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o bin/$(CHANNEL)-linux ./cmd/$(CHANNEL)
+	GOOS=linux GOARCH=$(GOARCH) CGO_ENABLED=0 go build -o bin/$(CHANNEL)-linux ./cmd/$(CHANNEL)
 	@set -euo pipefail; \
 	NET="covertbench-lab"; \
 	SRV="covertbench-srv-$(RUN)"; \
@@ -70,6 +71,7 @@ capture-docker:
 		docker network rm "$$NET" >/dev/null 2>&1 || true; \
 	}; \
 	trap cleanup EXIT; \
+	docker network rm "$$NET" >/dev/null 2>&1 || true; \
 	docker network create --driver bridge --internal "$$NET" >/dev/null; \
 	docker run -d --name "$$SRV" --network "$$NET" --network-alias covert-srv \
 		-v "$(CURDIR)/bin:/bin-host:ro" $(ZEEK_IMAGE) \

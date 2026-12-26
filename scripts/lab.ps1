@@ -105,12 +105,23 @@ try {
             New-Item -ItemType Directory -Force -Path $binDir, $capDir | Out-Null
 
             $linuxBin = "bin/$Channel-linux"
+            $dockerArch = "amd64"
+            $prevEAPArch = $ErrorActionPreference
+            $ErrorActionPreference = "Continue"
+            try {
+                $rawArch = (& docker info --format '{{.Architecture}}' 2>$null | Out-String).Trim()
+                if ($LASTEXITCODE -eq 0 -and $rawArch -match "arm64|aarch64") {
+                    $dockerArch = "arm64"
+                }
+            } finally {
+                $ErrorActionPreference = $prevEAPArch
+            }
             $prevGOOS = $env:GOOS
             $prevGOARCH = $env:GOARCH
             $prevCGO = $env:CGO_ENABLED
             try {
                 $env:GOOS = "linux"
-                $env:GOARCH = "amd64"
+                $env:GOARCH = $dockerArch
                 $env:CGO_ENABLED = "0"
                 Invoke-Checked "go" @("build", "-o", $linuxBin, "./cmd/$Channel")
             } finally {

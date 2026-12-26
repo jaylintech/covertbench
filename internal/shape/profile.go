@@ -72,7 +72,7 @@ func buildProfileFromSamples(source, ja4Prefix, sampleMode string, samples []pca
 	if sampleMode == SampleModeSingleFlow {
 		chosen, ok := selectMedianEntropyFlow(samples)
 		if !ok {
-			return Profile{}, fmt.Errorf("empirical profile has 0 TLS application-data records")
+			return Profile{}, fmt.Errorf("empirical profile has 0 TLS records or UDP datagrams")
 		}
 		selectedUID = chosen.UID
 		recLens = append([]int(nil), chosen.RecordLengths...)
@@ -97,7 +97,7 @@ func buildProfileFromSamples(source, ja4Prefix, sampleMode string, samples []pca
 	}
 
 	if len(recLens) == 0 {
-		return Profile{}, fmt.Errorf("empirical profile has 0 TLS application-data records")
+		return Profile{}, fmt.Errorf("empirical profile has 0 TLS records or UDP datagrams")
 	}
 	if len(millis) == 0 {
 		millis = []int64{0}

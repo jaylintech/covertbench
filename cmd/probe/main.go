@@ -62,7 +62,7 @@ func runProbe(logsDir, pcapPath, outPath string, stdout io.Writer) error {
 func main() {
 	var logsDir, pcapPath, outPath string
 	flag.StringVar(&logsDir, "logs", "", "directory containing Zeek conn.log and ssl.log")
-	flag.StringVar(&pcapPath, "pcap", "", "optional matching .pcap/.pcapng for Sprint 2 TLS record lengths and IPD entropy")
+	flag.StringVar(&pcapPath, "pcap", "", "optional matching .pcap/.pcapng for TLS record lengths, UDP datagram lengths, and IPD entropy")
 	flag.StringVar(&outPath, "out", "", "optional output JSON file (writes to stdout if omitted)")
 	flag.Parse()
 

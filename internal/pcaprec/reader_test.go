@@ -111,8 +111,8 @@ func TestEnrichFlowsMatchesOrigStream(t *testing.T) {
 	}
 	s := streams[FlowKey{OrigH: "10.99.0.1", OrigP: 51001, RespH: "10.99.0.2", RespP: 443}]
 	wantPayload := append(append([]byte{}, p1...), p2...)
-	if !bytes.Equal(s.origPayload, wantPayload) {
-		t.Fatalf("origPayload = %x, want %x", s.origPayload, wantPayload)
+	if got := reassembleTCP(s.tcpSegs); !bytes.Equal(got, wantPayload) {
+		t.Fatalf("reassembleTCP(tcpSegs) = %x, want %x", got, wantPayload)
 	}
 	if len(s.origDataTimes) != 2 {
 		t.Fatalf("origDataTimes len = %d, want 2", len(s.origDataTimes))
@@ -310,6 +310,72 @@ func TestExtractFlowSamplesUDP(t *testing.T) {
 	for i, want := range wantIPDs {
 		if samples[0].IPDs[i] != want {
 			t.Fatalf("IPDs[%d] = %v, want %v", i, samples[0].IPDs[i], want)
+		}
+	}
+}
+
+func TestEnrichFlowsTCPOutOfOrderReassembly(t *testing.T) {
+	pcapPath := filepath.Join(t.TempDir(), "ooo.pcap")
+	f, err := os.Create(pcapPath)
+	if err != nil {
+		t.Fatalf("create pcap: %v", err)
+	}
+	w := pcapgo.NewWriter(f)
+	if err := w.WriteFileHeader(65535, layers.LinkTypeEthernet); err != nil {
+		t.Fatalf("write pcap header: %v", err)
+	}
+
+	t0 := time.Unix(1733000000, 0).UTC()
+	rec1 := []byte{0x17, 0x03, 0x03, 0x00, 0x03, 'a', 'b', 'c'} // seq 100..108
+	rec2 := []byte{0x17, 0x03, 0x03, 0x00, 0x02, 'd', 'e'}      // seq 108..115
+	// Partial overlapping retransmission spanning end of rec1 and start of rec2 (seq 104..111).
+	overlap := append(append([]byte{}, rec1[4:]...), rec2[:3]...)
+
+	pkts := []struct {
+		ts   time.Time
+		data []byte
+	}{
+		{t0, buildTCPPacket(t, "10.99.0.1", "10.99.0.2", 51002, 443, 108, rec2)},
+		{t0.Add(2 * time.Millisecond), buildTCPPacket(t, "10.99.0.1", "10.99.0.2", 51002, 443, 104, overlap)},
+		{t0.Add(4 * time.Millisecond), buildTCPPacket(t, "10.99.0.1", "10.99.0.2", 51002, 443, 100, rec1)},
+	}
+	for _, p := range pkts {
+		if err := w.WritePacket(gopacket.CaptureInfo{
+			Timestamp:     p.ts,
+			CaptureLength: len(p.data),
+			Length:        len(p.data),
+		}, p.data); err != nil {
+			t.Fatalf("write packet: %v", err)
+		}
+	}
+	_ = f.Close()
+
+	records := []zeeklog.FlowRecord{
+		{
+			OrigP:   51002,
+			StartTS: float64(t0.Unix()),
+			Features: schema.FlowFeatures{
+				SchemaVersion: schema.SchemaVersion,
+				UID:           "CTcpOOO01",
+				OrigH:         "10.99.0.1",
+				RespH:         "10.99.0.2",
+				RespP:         443,
+				Proto:         "tcp",
+			},
+		},
+	}
+
+	enriched, err := EnrichFlows(pcapPath, records)
+	if err != nil {
+		t.Fatalf("EnrichFlows OOO: %v", err)
+	}
+	want := []int{3, 2}
+	if len(enriched) != 1 || len(enriched[0].TLSRecordLengths) != len(want) {
+		t.Fatalf("TLSRecordLengths = %v, want %v", enriched[0].TLSRecordLengths, want)
+	}
+	for i, wlen := range want {
+		if enriched[0].TLSRecordLengths[i] != wlen {
+			t.Fatalf("TLSRecordLengths[%d] = %d, want %d", i, enriched[0].TLSRecordLengths[i], wlen)
 		}
 	}
 }

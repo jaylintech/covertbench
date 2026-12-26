@@ -246,6 +246,7 @@ func StartServer(ctx context.Context, cfg Config) (string, func() error, error) 
 			}
 		}
 		wg.Wait()
+		_ = ln.Close()
 	}()
 
 	wait := func() error {
