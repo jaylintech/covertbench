@@ -2,6 +2,15 @@
 
 A zero-ops, offline benchmarking suite for covert network channels, empirical traffic shaping, and passive encrypted-traffic detection. All components communicate exclusively via `.pcap` files and frozen `v1.0` JSON schemas (`internal/schema`).
 
+## Lab & Defensive Research Scope
+
+All channel implementations and capture harnesses in this repository are built strictly for **offline, isolated-lab measurement and defensive detection engineering**. Automated runs bind exclusively to local loopback (`127.0.0.1`), isolated Linux network namespaces (`10.99.0.0/24` `veth`), or air-gapped Docker `--internal` networks. No raw packet captures or production traffic are committed to Git.
+
+## Published Write-Ups
+
+- **Part 1 (TCP/TLS 1.3):** [Measuring the Stealth vs. Throughput Trade-Off in Encrypted Covert Channels](https://jaylin.tech/pages/measuring-stealth-vs-throughput-encrypted-covert-channels.html)
+- **Part 2 (QUIC/HTTP/3):** [Covert Channels Over QUIC: Why TCP Traffic Shaping Backfires on HTTP/3](https://jaylin.tech/pages/covert-channels-over-quic-why-tcp-shaping-backfires.html)
+
 ## Components
 
 - **`cmd/ch-tls`**: Naive TLS 1.3 covert channel (`crypto/tls`, auto-generated in-memory ECDSA P-256 certificate) supporting `exfil` and `beacon` modes.
