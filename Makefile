@@ -1,5 +1,5 @@
 SHELL := /bin/bash
-.PHONY: build test zeek-build netns-up netns-down zeek-run capture-docker
+.PHONY: build test zeek-build netns-up netns-down zeek-run capture-docker corpus-benign corpus-sliver
 
 ZEEK_IMAGE := covertbench-zeek
 GOARCH ?= $(shell go env GOARCH)
@@ -92,3 +92,9 @@ capture-docker:
 	done; \
 	sleep 1; \
 	docker stop -s INT "$$CAP" >/dev/null
+
+corpus-benign:
+	bash corpora/benign/run.sh
+
+corpus-sliver:
+	bash corpora/sliver/run.sh

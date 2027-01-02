@@ -445,6 +445,7 @@ func formatMarkdown(r schema.BenchReport) string {
 type benchOptions struct {
 	CovertPath string
 	BenignPath string
+	Proto      string
 	MatchJA4   bool
 	JA4Prefix  string
 	MinRecords int
@@ -453,19 +454,33 @@ type benchOptions struct {
 	AsJSON     bool
 }
 
-func filterBenignCohort(covert, benign []schema.FlowFeatures, matchJA4 bool, ja4Prefix string, minRecords int) ([]schema.FlowFeatures, string, error) {
+func filterBenignCohort(covert, benign []schema.FlowFeatures, proto string, matchJA4 bool, ja4Prefix string, minRecords int) ([]schema.FlowFeatures, string, error) {
+	if proto != "" && proto != "tcp" && proto != "udp" {
+		return nil, "", fmt.Errorf("-proto must be 'tcp' or 'udp', got %q", proto)
+	}
 	if matchJA4 && ja4Prefix != "" {
 		return nil, "", fmt.Errorf("-match-ja4 and -ja4-prefix are mutually exclusive")
 	}
 	if minRecords < 0 {
 		return nil, "", fmt.Errorf("-min-records must be >= 0, got %d", minRecords)
 	}
-	if !matchJA4 && ja4Prefix == "" && minRecords == 0 {
+	if proto == "" && !matchJA4 && ja4Prefix == "" && minRecords == 0 {
 		return benign, "", nil
 	}
 
 	filtered := benign
 	var labels []string
+
+	if proto != "" {
+		labels = append(labels, "proto:"+proto)
+		var next []schema.FlowFeatures
+		for _, f := range filtered {
+			if f.Proto == proto {
+				next = append(next, f)
+			}
+		}
+		filtered = next
+	}
 
 	if matchJA4 {
 		labels = append(labels, "match-ja4")
@@ -532,7 +547,7 @@ func runBench(opts benchOptions, stdout io.Writer) error {
 		return err
 	}
 
-	benign, cohortLabel, err := filterBenignCohort(covert, benign, opts.MatchJA4, opts.JA4Prefix, opts.MinRecords)
+	benign, cohortLabel, err := filterBenignCohort(covert, benign, opts.Proto, opts.MatchJA4, opts.JA4Prefix, opts.MinRecords)
 	if err != nil {
 		return err
 	}
@@ -576,6 +591,7 @@ func main() {
 	var opts benchOptions
 	flag.StringVar(&opts.CovertPath, "covert", "", "path to covert FlowFeatures JSON file")
 	flag.StringVar(&opts.BenignPath, "benign", "", "path to benign FlowFeatures JSON file")
+	flag.StringVar(&opts.Proto, "proto", "", "optional benign protocol filter: tcp or udp")
 	flag.BoolVar(&opts.MatchJA4, "match-ja4", false, "filter benign dataset to flows matching any JA4 in the covert dataset")
 	flag.StringVar(&opts.JA4Prefix, "ja4-prefix", "", "filter benign dataset to flows whose JA4 starts with this prefix")
 	flag.IntVar(&opts.MinRecords, "min-records", 0, "filter benign dataset to flows with at least N extracted TLS records or UDP datagrams")

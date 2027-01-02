@@ -1,4 +1,4 @@
-# covertbench (Sprints 1–9)
+# covertbench (Sprints 1–10)
 
 A zero-ops, offline benchmarking suite for covert network channels, empirical traffic shaping, and passive encrypted-traffic detection. All components communicate exclusively via `.pcap` files and frozen `v1.0` JSON schemas (`internal/schema`).
 
@@ -22,6 +22,7 @@ All channel implementations and capture harnesses in this repository are built s
 - **`cmd/bench`**: Compares covert vs. benign `FlowFeatures` JSON datasets across JA4 uniqueness/collision, duration, byte asymmetry, IPD entropy, TLS/UDP length entropy, flow-equalized two-sample KS and 1D Wasserstein-1 (EMD) distance against the benign pool, cohort filtering (`-match-ja4`, `-ja4-prefix`, `-min-records`), and held-out fixed-FPR train/test evaluation (`-split`, `-seed`).
 - **`internal/pcaprec`**: Pure-Go `gopacket/pcapgo` reader, 5-tuple matcher, outer TLS 1.3 record-length parser (`ExtractTLSRecordLengths`), UDP datagram-length capture, and 10ms-binned IPD Shannon entropy calculator (`IPDShannonEntropy`).
 - **`Dockerfile.zeek`**: Ephemeral `zeek/zeek:lts` + `zeek/foxio/ja4-zeek-scripts` + `tcpdump` image.
+- **`corpora/`**: Reproducible corpus harnesses (scripts only; captures stay gitignored) for self-generated Playwright Firefox + Chromium benign TLS 1.3 / HTTP/3 traffic (`corpora/benign/`) and air-gapped Sliver `v1.7.9` C2 baselines (`corpora/sliver/`). See [corpora/README.md](corpora/README.md).
 
 ## CLI Reference
 
@@ -68,6 +69,7 @@ Use `capture-docker -Channel ch-quic` (PowerShell) or `make capture-docker CHANN
 ### `bench`
 - `-covert`: path to covert `FlowFeatures` JSON file (required)
 - `-benign`: path to benign `FlowFeatures` JSON file (required)
+- `-proto`: optional benign protocol filter (`tcp` or `udp`) when benchmarking against mixed TCP+UDP captures
 - `-match-ja4`: filter benign dataset to flows matching any non-empty JA4 in the covert dataset
 - `-ja4-prefix`: filter benign dataset to flows whose JA4 starts with this prefix
 - `-min-records`: filter benign dataset to flows with at least `N` extracted TLS records or UDP datagrams (avoids comparing long tunnels against 1–4 packet handshakes)

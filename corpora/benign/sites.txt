@@ -1,0 +1,58 @@
+# Fixed, reproducible public site list for covertbench benign TLS 1.3 + HTTP/3 (QUIC) corpus generation.
+# Intentionally mixes HTTP/3-enabled CDNs (Cloudflare, Google, Fastly) and standard TLS 1.3 web stacks.
+# Run with >= 2 rounds on a shared browser context so Round 1 learns Alt-Svc: h3 and Round 2 exercises QUIC + TLS resumption.
+
+# Cloudflare / HTTP/3
+https://www.cloudflare.com
+https://developers.cloudflare.com
+https://blog.cloudflare.com
+https://1.1.1.1
+https://discord.com
+https://www.shopify.com
+https://www.canva.com
+https://medium.com
+
+# Google / YouTube / HTTP/3
+https://www.google.com
+https://news.google.com
+https://fonts.google.com
+https://www.youtube.com
+https://cloud.google.com
+https://developers.google.com
+https://play.google.com
+
+# Fastly / GitHub / Dev & Docs
+https://github.com
+https://github.com/explore
+https://docs.github.com
+https://www.fastly.com
+https://www.reddit.com
+https://stackoverflow.com
+https://news.ycombinator.com
+https://go.dev
+https://pkg.go.dev
+https://www.rust-lang.org
+https://docs.python.org/3/
+
+# Mozilla / Wikimedia / Standards
+https://www.mozilla.org
+https://developer.mozilla.org/en-US/
+https://en.wikipedia.org/wiki/QUIC
+https://en.wikipedia.org/wiki/Transport_Layer_Security
+https://www.ietf.org
+https://datatracker.ietf.org/doc/html/rfc9000
+
+# News / Cloud / Open Source
+https://www.bbc.com
+https://www.theguardian.com
+https://www.npr.org
+https://arstechnica.com
+https://www.theverge.com
+https://aws.amazon.com
+https://azure.microsoft.com
+https://www.apple.com
+https://www.bing.com
+https://duckduckgo.com
+https://archive.org
+https://www.kernel.org
+https://archlinux.org

@@ -535,4 +535,10 @@ func TestBenchHeldOutSplitFixedFPR(t *testing.T) {
 	if err := runBench(benchOptions{CovertPath: covertJSON, BenignPath: benignJSON, Split: 1.5}, &mdBuf); err == nil {
 		t.Fatal("expected error for invalid -split >= 1")
 	}
+	if err := runBench(benchOptions{CovertPath: covertJSON, BenignPath: benignJSON, Proto: "tcp"}, &mdBuf); err != nil {
+		t.Fatalf("runBench -proto tcp: %v", err)
+	}
+	if err := runBench(benchOptions{CovertPath: covertJSON, BenignPath: benignJSON, Proto: "icmp"}, &mdBuf); err == nil {
+		t.Fatal("expected error for invalid -proto")
+	}
 }
