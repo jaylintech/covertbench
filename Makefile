@@ -12,6 +12,7 @@ RUN ?= docker-run01
 BYTES ?= 5242880
 COUNT ?= 30
 INTERVAL ?= 2s
+FLOWS ?= 1
 EXTRA_SERVER_ARGS ?=
 EXTRA_CLIENT_ARGS ?=
 
@@ -66,6 +67,8 @@ capture-docker:
 	if [ "$(CHANNEL)" = "ch-utls" ]; then PROFILE_ARG="-profile $(PROFILE)"; fi; \
 	BPF="tcp port 443"; \
 	if [ "$(CHANNEL)" = "ch-quic" ]; then BPF="udp port 443"; fi; \
+	ONCE_ARG="-once"; \
+	if [ "$(FLOWS)" -gt 1 ]; then ONCE_ARG=""; fi; \
 	cleanup() { \
 		docker rm -f "$$CAP" "$$SRV" >/dev/null 2>&1 || true; \
 		docker network rm "$$NET" >/dev/null 2>&1 || true; \
@@ -75,13 +78,17 @@ capture-docker:
 	docker network create --driver bridge --internal "$$NET" >/dev/null; \
 	docker run -d --name "$$SRV" --network "$$NET" --network-alias covert-srv \
 		-v "$(CURDIR)/bin:/bin-host:ro" $(ZEEK_IMAGE) \
-		sh -c '"$$@"; rc=$$?; sleep 2; exit $$rc' _ /bin-host/$(CHANNEL)-linux -role server -addr 0.0.0.0:443 -mode $(MODE) -once $(EXTRA_SERVER_ARGS) >/dev/null; \
+		sh -c '"$$@"; rc=$$?; sleep 2; exit $$rc' _ /bin-host/$(CHANNEL)-linux -role server -addr 0.0.0.0:443 -mode $(MODE) $$ONCE_ARG $(EXTRA_SERVER_ARGS) >/dev/null; \
 	docker run -d --name "$$CAP" --network "container:$$SRV" --cap-add NET_RAW --cap-add NET_ADMIN \
 		-v "$(CURDIR)/captures/$(RUN):/cap" $(ZEEK_IMAGE) \
 		tcpdump -i eth0 -s 0 --immediate-mode -U -w /cap/traffic.pcap "$$BPF" >/dev/null; \
 	sleep 1; \
-	docker run --rm --network "$$NET" \
-		-v "$(CURDIR)/bin:/bin-host:ro" -v "$(CURDIR)/captures:/captures-ro:ro" -v "$(CURDIR)/captures/$(RUN):/cap" $(ZEEK_IMAGE) \
-		/bin-host/$(CHANNEL)-linux -role client -addr covert-srv:443 -mode $(MODE) $$PROFILE_ARG -bytes $(BYTES) -count $(COUNT) -interval $(INTERVAL) -manifest /cap/manifest.json $(EXTRA_CLIENT_ARGS); \
+	for i in $$(seq 1 $(FLOWS)); do \
+		MANIFEST="/cap/manifest.json"; \
+		if [ "$(FLOWS)" -gt 1 ]; then MANIFEST="/cap/manifest-$$i.json"; fi; \
+		docker run --rm --network "$$NET" \
+			-v "$(CURDIR)/bin:/bin-host:ro" -v "$(CURDIR)/captures:/captures-ro:ro" -v "$(CURDIR)/captures/$(RUN):/cap" $(ZEEK_IMAGE) \
+			/bin-host/$(CHANNEL)-linux -role client -addr covert-srv:443 -mode $(MODE) $$PROFILE_ARG -bytes $(BYTES) -count $(COUNT) -interval $(INTERVAL) -manifest "$$MANIFEST" $(EXTRA_CLIENT_ARGS); \
+	done; \
 	sleep 1; \
 	docker stop -s INT "$$CAP" >/dev/null

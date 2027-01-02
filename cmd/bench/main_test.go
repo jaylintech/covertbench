@@ -73,8 +73,10 @@ func TestBenchOnTestdataFixtures(t *testing.T) {
 	if report.DurationSeparation.ROCAUC <= 0.5 {
 		t.Fatalf("DurationSeparation.ROCAUC = %v, want > 0.5", report.DurationSeparation.ROCAUC)
 	}
-	if report.IPDEntropySeparation != nil || report.RecordLenEntropySeparation != nil || report.UDPLenEntropySeparation != nil {
-		t.Fatalf("expected nil Sprint 2/7 separation metrics on Sprint 1 fixtures")
+	if report.IPDEntropySeparation != nil || report.RecordLenEntropySeparation != nil || report.UDPLenEntropySeparation != nil ||
+		report.RecordLenKSSeparation != nil || report.RecordLenEMDSeparation != nil ||
+		report.UDPLenKSSeparation != nil || report.UDPLenEMDSeparation != nil {
+		t.Fatalf("expected nil Sprint 2/7/9 separation metrics on Sprint 1 fixtures")
 	}
 }
 
@@ -396,5 +398,141 @@ func TestBenchUDPLenEntropyAndMinRecords(t *testing.T) {
 	}
 	if report.UDPLenEntropySeparation == nil || math.Abs(report.UDPLenEntropySeparation.ROCAUC-1.0) > 1e-9 {
 		t.Fatalf("unexpected UDPLenEntropySeparation: %+v", report.UDPLenEntropySeparation)
+	}
+	if report.UDPLenKSSeparation == nil || report.UDPLenEMDSeparation == nil {
+		t.Fatalf("expected UDPLenKSSeparation and UDPLenEMDSeparation populated")
+	}
+}
+
+func TestKSAndEMDExactMath(t *testing.T) {
+	// Identical distributions -> KS = 0, EMD = 0.
+	h1 := buildFlowHist([]int{100, 200})
+	h2 := buildFlowHist([]int{100, 200})
+	ks, emd := ksAndEMD(h1, h2)
+	if ks != 0 || emd != 0 {
+		t.Fatalf("identical distributions: got ks=%v emd=%v, want 0, 0", ks, emd)
+	}
+
+	// Point mass at 10 vs point mass at 20 -> KS = 1.0, EMD = 10.0.
+	ks, emd = ksAndEMD(buildFlowHist([]int{10}), buildFlowHist([]int{20}))
+	if math.Abs(ks-1.0) > 1e-9 || math.Abs(emd-10.0) > 1e-9 {
+		t.Fatalf("shifted points: got ks=%v emd=%v, want 1.0, 10.0", ks, emd)
+	}
+
+	// Flow-equalized pooling: a 1000-packet flow should NOT drown out a 2-packet flow.
+	giant := make([]int, 1000)
+	for i := range giant {
+		giant[i] = 40
+	}
+	small := []int{1200, 1200}
+	pool, nFlows := buildEqualFlowPool([][]int{giant, small})
+	if nFlows != 2 {
+		t.Fatalf("nFlows = %d, want 2", nFlows)
+	}
+	ref := poolToHist(pool, nil)
+	if len(ref.entries) != 2 || math.Abs(ref.entries[0].weight-1.0) > 1e-9 || math.Abs(ref.entries[1].weight-1.0) > 1e-9 {
+		t.Fatalf("expected equal flow weights (1.0 each), got %+v", ref.entries)
+	}
+}
+
+func TestBenchHeldOutSplitFixedFPR(t *testing.T) {
+	tmp := t.TempDir()
+	covertJSON := filepath.Join(tmp, "covert-split.json")
+	benignJSON := filepath.Join(tmp, "benign-split.json")
+
+	writeJSON := func(path string, v any) {
+		raw, err := json.MarshalIndent(v, "", "  ")
+		if err != nil {
+			t.Fatalf("marshal: %v", err)
+		}
+		if err := os.WriteFile(path, raw, 0o644); err != nil {
+			t.Fatalf("write %s: %v", path, err)
+		}
+	}
+
+	var covert, benign []schema.FlowFeatures
+	for i := 0; i < 20; i++ {
+		ipd := 0.2 + float64(i)*0.01
+		covert = append(covert, schema.FlowFeatures{
+			SchemaVersion:      schema.SchemaVersion,
+			UID:                "CCov",
+			Proto:              "tcp",
+			DurationSec:        30.0 + float64(i),
+			ByteAsymmetryRatio: 5.0 + float64(i)*0.1,
+			JA4:                "t13d031100_55b375c5d22e_b36ed9cfacdc",
+			TLSRecordLengths:   []int{85, 85, 85, 85, 85, 85},
+			IPDEntropyBits:     &ipd,
+		})
+	}
+	for i := 0; i < 40; i++ {
+		ipd := 2.0 + float64(i)*0.02
+		ja4 := "t13d1517h2_8daaf6152771_3cbfd9057e0d"
+		if i == 0 {
+			// One rare benign JA4 to test held-out benign novelty FPR tracking.
+			ja4 = "t13d1518h2_8daaf6152771_rarehash0001"
+		}
+		benign = append(benign, schema.FlowFeatures{
+			SchemaVersion:      schema.SchemaVersion,
+			UID:                "CBen",
+			Proto:              "tcp",
+			DurationSec:        2.0 + float64(i)*0.1,
+			ByteAsymmetryRatio: 0.2 + float64(i)*0.01,
+			JA4:                ja4,
+			TLSRecordLengths:   []int{200, 500, 1200, 1400, 350, 900},
+			IPDEntropyBits:     &ipd,
+		})
+	}
+	writeJSON(covertJSON, covert)
+	writeJSON(benignJSON, benign)
+
+	var mdBuf bytes.Buffer
+	if err := runBench(benchOptions{CovertPath: covertJSON, BenignPath: benignJSON, Split: 0.5, Seed: 42}, &mdBuf); err != nil {
+		t.Fatalf("runBench -split markdown: %v", err)
+	}
+	md := mdBuf.String()
+	for _, want := range []string{"Held-Out Fixed-FPR Evaluation", "TLS Rec-Len KS", "TLS Rec-Len EMD (B)", "record_len_ks", "record_len_emd_bytes"} {
+		if !strings.Contains(md, want) {
+			t.Fatalf("markdown missing %q:\n%s", want, md)
+		}
+	}
+
+	var jsonBuf bytes.Buffer
+	if err := runBench(benchOptions{CovertPath: covertJSON, BenignPath: benignJSON, Split: 0.5, Seed: 42, AsJSON: true}, &jsonBuf); err != nil {
+		t.Fatalf("runBench -split json: %v", err)
+	}
+	var report schema.BenchReport
+	if err := json.Unmarshal(jsonBuf.Bytes(), &report); err != nil {
+		t.Fatalf("unmarshal split report: %v", err)
+	}
+	if report.SplitFraction != 0.5 || report.SplitSeed != 42 {
+		t.Fatalf("unexpected split metadata: frac=%v seed=%d", report.SplitFraction, report.SplitSeed)
+	}
+	if report.HeldOutJA4 == nil || math.Abs(report.HeldOutJA4.TestNoveltyTPR-1.0) > 1e-9 {
+		t.Fatalf("unexpected HeldOutJA4: %+v", report.HeldOutJA4)
+	}
+	if len(report.HeldOutMetrics) < 5 {
+		t.Fatalf("expected >= 5 HeldOutMetrics, got %d", len(report.HeldOutMetrics))
+	}
+	foundKS := false
+	for _, m := range report.HeldOutMetrics {
+		if m.Feature == "record_len_ks" {
+			foundKS = true
+			if math.Abs(m.TestROCAUC-1.0) > 1e-9 {
+				t.Fatalf("record_len_ks TestROCAUC = %v, want 1.0", m.TestROCAUC)
+			}
+			if len(m.OperatingPts) != 3 {
+				t.Fatalf("expected 3 target FPR operating points, got %d", len(m.OperatingPts))
+			}
+			if math.Abs(m.OperatingPts[1].TestTPR-1.0) > 1e-9 || m.OperatingPts[1].TestFPR > 0.05 {
+				t.Fatalf("unexpected @1%% FPR point: %+v", m.OperatingPts[1])
+			}
+		}
+	}
+	if !foundKS {
+		t.Fatal("missing record_len_ks in HeldOutMetrics")
+	}
+
+	if err := runBench(benchOptions{CovertPath: covertJSON, BenignPath: benignJSON, Split: 1.5}, &mdBuf); err == nil {
+		t.Fatal("expected error for invalid -split >= 1")
 	}
 }

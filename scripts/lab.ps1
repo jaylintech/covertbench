@@ -15,6 +15,7 @@ param(
     [int64]$Bytes = 5242880,
     [int]$Count = 30,
     [string]$Interval = "2s",
+    [int]$Flows = 1,
     [string[]]$ExtraServerArgs = @(),
     [string[]]$ExtraClientArgs = @()
 )
@@ -99,6 +100,9 @@ try {
         }
 
         "capture-docker" {
+            if ($Flows -lt 1) {
+                throw "-Flows must be >= 1, got $Flows"
+            }
             $binDir = Join-Path $RepoRoot "bin"
             $allCapsDir = Join-Path $RepoRoot "captures"
             $capDir = Join-Path $allCapsDir $Run
@@ -160,9 +164,14 @@ try {
                     "/bin-host/$Channel-linux",
                     "-role", "server",
                     "-addr", "0.0.0.0:443",
-                    "-mode", $Mode,
-                    "-once"
-                ) + $ExtraServerArgs
+                    "-mode", $Mode
+                )
+                if ($Flows -eq 1) {
+                    $srvArgs += "-once"
+                }
+                if ($ExtraServerArgs.Count -gt 0) {
+                    $srvArgs += $ExtraServerArgs
+                }
                 Invoke-Checked "docker" $srvArgs
 
                 $bpf = if ($Channel -eq "ch-quic") { "udp port 443" } else { "tcp port 443" }
@@ -179,29 +188,32 @@ try {
 
                 Start-Sleep -Seconds 1
 
-                $cliArgs = @(
-                    "run", "--rm",
-                    "--network", $netName,
-                    "-v", "${binDir}:/bin-host:ro",
-                    "-v", "${allCapsDir}:/captures-ro:ro",
-                    "-v", "${capDir}:/cap",
-                    $ZeekImage,
-                    "/bin-host/$Channel-linux",
-                    "-role", "client",
-                    "-addr", "covert-srv:443",
-                    "-mode", $Mode,
-                    "-bytes", "$Bytes",
-                    "-count", "$Count",
-                    "-interval", $Interval,
-                    "-manifest", "/cap/manifest.json"
-                )
-                if ($Channel -eq "ch-utls") {
-                    $cliArgs += @("-profile", $Profile)
+                for ($flowIdx = 1; $flowIdx -le $Flows; $flowIdx++) {
+                    $manifestTarget = if ($Flows -eq 1) { "/cap/manifest.json" } else { "/cap/manifest-$flowIdx.json" }
+                    $cliArgs = @(
+                        "run", "--rm",
+                        "--network", $netName,
+                        "-v", "${binDir}:/bin-host:ro",
+                        "-v", "${allCapsDir}:/captures-ro:ro",
+                        "-v", "${capDir}:/cap",
+                        $ZeekImage,
+                        "/bin-host/$Channel-linux",
+                        "-role", "client",
+                        "-addr", "covert-srv:443",
+                        "-mode", $Mode,
+                        "-bytes", "$Bytes",
+                        "-count", "$Count",
+                        "-interval", $Interval,
+                        "-manifest", $manifestTarget
+                    )
+                    if ($Channel -eq "ch-utls") {
+                        $cliArgs += @("-profile", $Profile)
+                    }
+                    if ($ExtraClientArgs.Count -gt 0) {
+                        $cliArgs += $ExtraClientArgs
+                    }
+                    Invoke-Checked "docker" $cliArgs
                 }
-                if ($ExtraClientArgs.Count -gt 0) {
-                    $cliArgs += $ExtraClientArgs
-                }
-                Invoke-Checked "docker" $cliArgs
 
                 Start-Sleep -Seconds 1
                 Remove-DockerQuiet @("stop", "-s", "INT", $capName)

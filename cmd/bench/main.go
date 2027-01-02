@@ -67,9 +67,23 @@ func evaluateReport(covert, benign []schema.FlowFeatures) (schema.BenchReport, e
 		m := analyzeSeparation("record_len_entropy_bits", covRec, benRec)
 		report.RecordLenEntropySeparation = &m
 	}
+	if covTLS, benTLS := extractTLSLengths(covert), extractTLSLengths(benign); len(covTLS) > 0 && len(benTLS) > 0 {
+		covKS, benKS, covEMD, benEMD := scoreLengthDistances(covTLS, benTLS, benTLS, true)
+		ks := analyzeSeparation("record_len_ks", covKS, benKS)
+		emd := analyzeSeparation("record_len_emd_bytes", covEMD, benEMD)
+		report.RecordLenKSSeparation = &ks
+		report.RecordLenEMDSeparation = &emd
+	}
 	if covUDP, benUDP := collectUDPLenEntropies(covert), collectUDPLenEntropies(benign); len(covUDP) > 0 && len(benUDP) > 0 {
 		m := analyzeSeparation("udp_len_entropy_bits", covUDP, benUDP)
 		report.UDPLenEntropySeparation = &m
+	}
+	if covUDPL, benUDPL := extractUDPLengths(covert), extractUDPLengths(benign); len(covUDPL) > 0 && len(benUDPL) > 0 {
+		covKS, benKS, covEMD, benEMD := scoreLengthDistances(covUDPL, benUDPL, benUDPL, true)
+		ks := analyzeSeparation("udp_len_ks", covKS, benKS)
+		emd := analyzeSeparation("udp_len_emd_bytes", covEMD, benEMD)
+		report.UDPLenKSSeparation = &ks
+		report.UDPLenEMDSeparation = &emd
 	}
 
 	return report, nil
@@ -319,7 +333,7 @@ func formatMarkdown(r schema.BenchReport) string {
 	fmt.Fprintf(&sb, "- **Covert flows:** %d (%d TLS w/ JA4)\n", r.CovertFlowCount, r.JA4Analysis.CovertTLSFlows)
 	fmt.Fprintf(&sb, "- **Benign flows:** %d (%d TLS w/ JA4)\n\n", r.BenignFlowCount, r.JA4Analysis.BenignTLSFlows)
 
-	sb.WriteString("| Axis | Covert Summary | Benign Summary | Separation / Detection |\n")
+	sb.WriteString("| Axis | Covert Summary | Benign Summary | Separation / Detection (In-Sample Upper Bound) |\n")
 	sb.WriteString("| --- | --- | --- | --- |\n")
 
 	j := r.JA4Analysis
@@ -354,11 +368,66 @@ func formatMarkdown(r schema.BenchReport) string {
 			rl.ROCAUC, rl.BestDirection, rl.BestThreshold, rl.BestTPR*100, rl.BestFPR*100)
 	}
 
+	if ks := r.RecordLenKSSeparation; ks != nil {
+		fmt.Fprintf(&sb, "| **TLS Rec-Len KS** | med %.3f (min %.3f, max %.3f) | med %.3f (min %.3f, max %.3f) | AUC %.3f; `%s %.3f` -> TPR %.1f%%, FPR %.1f%% |\n",
+			ks.CovertStats.Median, ks.CovertStats.Min, ks.CovertStats.Max,
+			ks.BenignStats.Median, ks.BenignStats.Min, ks.BenignStats.Max,
+			ks.ROCAUC, ks.BestDirection, ks.BestThreshold, ks.BestTPR*100, ks.BestFPR*100)
+	}
+
+	if emd := r.RecordLenEMDSeparation; emd != nil {
+		fmt.Fprintf(&sb, "| **TLS Rec-Len EMD (B)** | med %.1f (min %.1f, max %.1f) | med %.1f (min %.1f, max %.1f) | AUC %.3f; `%s %.1f` -> TPR %.1f%%, FPR %.1f%% |\n",
+			emd.CovertStats.Median, emd.CovertStats.Min, emd.CovertStats.Max,
+			emd.BenignStats.Median, emd.BenignStats.Min, emd.BenignStats.Max,
+			emd.ROCAUC, emd.BestDirection, emd.BestThreshold, emd.BestTPR*100, emd.BestFPR*100)
+	}
+
 	if ul := r.UDPLenEntropySeparation; ul != nil {
 		fmt.Fprintf(&sb, "| **UDP Len Entropy (bits)** | med %.3f (min %.3f, max %.3f) | med %.3f (min %.3f, max %.3f) | AUC %.3f; `%s %.3f` -> TPR %.1f%%, FPR %.1f%% |\n",
 			ul.CovertStats.Median, ul.CovertStats.Min, ul.CovertStats.Max,
 			ul.BenignStats.Median, ul.BenignStats.Min, ul.BenignStats.Max,
 			ul.ROCAUC, ul.BestDirection, ul.BestThreshold, ul.BestTPR*100, ul.BestFPR*100)
+	}
+
+	if ks := r.UDPLenKSSeparation; ks != nil {
+		fmt.Fprintf(&sb, "| **UDP Len KS** | med %.3f (min %.3f, max %.3f) | med %.3f (min %.3f, max %.3f) | AUC %.3f; `%s %.3f` -> TPR %.1f%%, FPR %.1f%% |\n",
+			ks.CovertStats.Median, ks.CovertStats.Min, ks.CovertStats.Max,
+			ks.BenignStats.Median, ks.BenignStats.Min, ks.BenignStats.Max,
+			ks.ROCAUC, ks.BestDirection, ks.BestThreshold, ks.BestTPR*100, ks.BestFPR*100)
+	}
+
+	if emd := r.UDPLenEMDSeparation; emd != nil {
+		fmt.Fprintf(&sb, "| **UDP Len EMD (B)** | med %.1f (min %.1f, max %.1f) | med %.1f (min %.1f, max %.1f) | AUC %.3f; `%s %.1f` -> TPR %.1f%%, FPR %.1f%% |\n",
+			emd.CovertStats.Median, emd.CovertStats.Min, emd.CovertStats.Max,
+			emd.BenignStats.Median, emd.BenignStats.Min, emd.BenignStats.Max,
+			emd.ROCAUC, emd.BestDirection, emd.BestThreshold, emd.BestTPR*100, emd.BestFPR*100)
+	}
+
+	if r.HeldOutJA4 != nil || len(r.HeldOutMetrics) > 0 {
+		fmt.Fprintf(&sb, "\n### Held-Out Fixed-FPR Evaluation (`split=%.2f`, `seed=%d`)\n\n", r.SplitFraction, r.SplitSeed)
+		if hj := r.HeldOutJA4; hj != nil {
+			fmt.Fprintf(&sb, "- **JA4 Novelty (held-out):** Train benign unique=%d | Covert test TPR=%.1f%% (%d flows) | Benign test FPR=%.1f%% (%d flows)\n\n",
+				hj.TrainBenignUniqueJA4, hj.TestNoveltyTPR*100, hj.TestCovertTLSFlows, hj.TestBenignNoveltyFPR*100, hj.TestBenignTLSFlows)
+		}
+		if len(r.HeldOutMetrics) > 0 {
+			minBenignTest := r.HeldOutMetrics[0].TestBenignN
+			sb.WriteString("| Feature | Dir | Test N (cov/ben) | Test AUC | @0.1% FPR (TPR / FPR) | @1% FPR (TPR / FPR) | @5% FPR (TPR / FPR) |\n")
+			sb.WriteString("| --- | --- | ---: | ---: | --- | --- | --- |\n")
+			for _, m := range r.HeldOutMetrics {
+				if m.TestBenignN < minBenignTest {
+					minBenignTest = m.TestBenignN
+				}
+				fmt.Fprintf(&sb, "| `%s` | `%s` | %d / %d | %.3f", m.Feature, m.Direction, m.TestCovertN, m.TestBenignN, m.TestROCAUC)
+				for _, pt := range m.OperatingPts {
+					fmt.Fprintf(&sb, " | %.1f%% / %.1f%%", pt.TestTPR*100, pt.TestFPR*100)
+				}
+				sb.WriteString(" |\n")
+			}
+			if minBenignTest > 0 && minBenignTest < 1000 {
+				fmt.Fprintf(&sb, "\n*Note: Finest measurable benign test FPR is %.2f%% (1/%d flows); 0.1%% FPR requires >= 1,000 held-out benign flows.*\n",
+					100.0/float64(minBenignTest), minBenignTest)
+			}
+		}
 	}
 
 	if len(j.CovertFingerprints) > 0 {
@@ -379,6 +448,8 @@ type benchOptions struct {
 	MatchJA4   bool
 	JA4Prefix  string
 	MinRecords int
+	Split      float64
+	Seed       int64
 	AsJSON     bool
 }
 
@@ -472,6 +543,21 @@ func runBench(opts benchOptions, stdout io.Writer) error {
 	}
 	report.CohortFilter = cohortLabel
 
+	if opts.Split != 0 {
+		seed := opts.Seed
+		if seed == 0 {
+			seed = 42
+		}
+		ja4Eval, heldOut, err := evaluateHeldOutSplit(covert, benign, opts.Split, seed)
+		if err != nil {
+			return err
+		}
+		report.SplitFraction = opts.Split
+		report.SplitSeed = seed
+		report.HeldOutJA4 = ja4Eval
+		report.HeldOutMetrics = heldOut
+	}
+
 	if opts.AsJSON {
 		raw, err := json.MarshalIndent(report, "", "  ")
 		if err != nil {
@@ -493,6 +579,8 @@ func main() {
 	flag.BoolVar(&opts.MatchJA4, "match-ja4", false, "filter benign dataset to flows matching any JA4 in the covert dataset")
 	flag.StringVar(&opts.JA4Prefix, "ja4-prefix", "", "filter benign dataset to flows whose JA4 starts with this prefix")
 	flag.IntVar(&opts.MinRecords, "min-records", 0, "filter benign dataset to flows with at least N extracted TLS records or UDP datagrams")
+	flag.Float64Var(&opts.Split, "split", 0, "optional train fraction in (0,1) for held-out fixed-FPR evaluation (e.g. 0.5)")
+	flag.Int64Var(&opts.Seed, "seed", 42, "PRNG seed for deterministic -split train/test shuffling")
 	flag.BoolVar(&opts.AsJSON, "json", false, "emit BenchReport JSON instead of Markdown")
 	flag.Parse()
 

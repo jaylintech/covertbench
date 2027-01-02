@@ -87,6 +87,37 @@ type SeparationMetric struct {
 	BestYoudenJ   float64           `json:"best_youden_j"`
 }
 
+// FixedFPRPoint records held-out TPR/FPR achieved when fitting a threshold to TargetFPR on training data.
+type FixedFPRPoint struct {
+	TargetFPR float64 `json:"target_fpr"`
+	Direction string  `json:"direction"`
+	Threshold float64 `json:"threshold"`
+	TrainFPR  float64 `json:"train_fpr"`
+	TestTPR   float64 `json:"test_tpr"`
+	TestFPR   float64 `json:"test_fpr"`
+}
+
+// HeldOutEval reports train/test split evaluation for one numeric feature without in-sample optimism.
+type HeldOutEval struct {
+	Feature      string          `json:"feature"`
+	Direction    string          `json:"direction"`
+	TrainCovertN int             `json:"train_covert_n"`
+	TrainBenignN int             `json:"train_benign_n"`
+	TestCovertN  int             `json:"test_covert_n"`
+	TestBenignN  int             `json:"test_benign_n"`
+	TestROCAUC   float64         `json:"test_roc_auc"`
+	OperatingPts []FixedFPRPoint `json:"operating_points"`
+}
+
+// HeldOutJA4Eval reports JA4 novelty-rule TPR on covert test flows and false-positive rate on benign test flows.
+type HeldOutJA4Eval struct {
+	TrainBenignUniqueJA4 int     `json:"train_benign_unique_ja4"`
+	TestCovertTLSFlows   int     `json:"test_covert_tls_flows"`
+	TestBenignTLSFlows   int     `json:"test_benign_tls_flows"`
+	TestNoveltyTPR       float64 `json:"test_novelty_tpr"`
+	TestBenignNoveltyFPR float64 `json:"test_benign_novelty_fpr"`
+}
+
 // BenchReport is the structured JSON output produced by cmd/bench -json.
 type BenchReport struct {
 	SchemaVersion              string            `json:"schema_version"`
@@ -98,5 +129,13 @@ type BenchReport struct {
 	AsymmetrySeparation        SeparationMetric  `json:"asymmetry_separation"`
 	IPDEntropySeparation       *SeparationMetric `json:"ipd_entropy_separation,omitempty"`
 	RecordLenEntropySeparation *SeparationMetric `json:"record_len_entropy_separation,omitempty"`
+	RecordLenKSSeparation      *SeparationMetric `json:"record_len_ks_separation,omitempty"`
+	RecordLenEMDSeparation     *SeparationMetric `json:"record_len_emd_separation,omitempty"`
 	UDPLenEntropySeparation    *SeparationMetric `json:"udp_len_entropy_separation,omitempty"`
+	UDPLenKSSeparation         *SeparationMetric `json:"udp_len_ks_separation,omitempty"`
+	UDPLenEMDSeparation        *SeparationMetric `json:"udp_len_emd_separation,omitempty"`
+	SplitFraction              float64           `json:"split_fraction,omitempty"`
+	SplitSeed                  int64             `json:"split_seed,omitempty"`
+	HeldOutJA4                 *HeldOutJA4Eval   `json:"held_out_ja4,omitempty"`
+	HeldOutMetrics             []HeldOutEval     `json:"held_out_metrics,omitempty"`
 }
