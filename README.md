@@ -10,6 +10,7 @@ All channel implementations and capture harnesses in this repository are built s
 
 - **Part 1 (TCP/TLS 1.3):** [Measuring the Stealth vs. Throughput Trade-Off in Encrypted Covert Channels](https://notes.jaylin.tech/pages/measuring-stealth-vs-throughput-encrypted-covert-channels)
 - **Part 2 (QUIC/HTTP/3):** [Covert Channels Over QUIC: Why TCP Traffic Shaping Backfires on HTTP/3](https://notes.jaylin.tech/pages/covert-channels-over-quic-why-tcp-shaping-backfires)
+- **Part 3 (Methodology):** [Why ROC AUC and Raw Entropy Mislead Covert-Channel Benchmarks](https://notes.jaylin.tech/pages/why-roc-auc-and-raw-entropy-mislead-covert-channel-benchmarks)
 
 ## Components
 
